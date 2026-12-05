@@ -26,3 +26,6 @@ packages/knuckles-client-ts/node_modules/
 
 # npm pack artifacts
 *.tgz
+
+# Railway IaC SDK (npm install --no-save railway)
+node_modules/

@@ -653,7 +653,8 @@ end-to-end test for passkeys is to wire them into your app, see the
 
 ## Part 7 — Deploy to production
 
-Knuckles ships with a single-stage Dockerfile and a `railway.toml`,
+Knuckles ships with a single-stage Dockerfile and Railway config in
+`.railway/railway.ts`,
 so the production target it's been most thoroughly tested against is
 [Railway](https://railway.app). The same Dockerfile works on Render,
 Fly, your own Docker host — anywhere that runs containers.
@@ -705,7 +706,9 @@ Push to the platform of your choice. The container's `CMD` runs
 2. Boots gunicorn binding to `$PORT`.
 
 The platform's healthcheck should hit `GET /health` with a 30-second
-timeout. `railway.toml` already configures this.
+timeout. `.railway/railway.ts` already configures this for Railway
+(it replaced the deprecated `railway.toml`; for your own project, edit
+the service and project names, then `railway config plan` / `apply`).
 
 ### 7.4 Verify it's up
 
