@@ -86,3 +86,17 @@ pytest --cov=knuckles_mcp
 ```
 
 See Decision #027 in the repo's `DECISIONS.md` for the design.
+
+## Releasing
+
+Bump the version in `pyproject.toml` and `__init__.py`, add a
+CHANGELOG entry, merge, then push a tag:
+
+```bash
+git tag knuckles-mcp-vX.Y.Z && git push origin knuckles-mcp-vX.Y.Z
+```
+
+`.github/workflows/release-mcp.yml` tests, builds and publishes to PyPI
+via Trusted Publishing.
+
+knuckles-mcp depends on knuckles-cli, so tag the matching knuckles-cli release first.
