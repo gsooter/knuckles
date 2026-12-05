@@ -337,3 +337,176 @@ def test_serialize_redacts_encrypted_columns(db_session: Session) -> None:
     assert "client_secret_hash" not in data
     assert "rk_secret" not in repr(data)
     assert isinstance(data["created_at"], str)
+
+
+# ---------------------------------------------------------------------------
+# passkey_fields / diagnose (Decision #028)
+# ---------------------------------------------------------------------------
+
+
+def _checks_by_name(client: AppClient) -> dict[str, dict[str, str]]:
+    """Index :func:`service.diagnose` output by check name.
+
+    Args:
+        client: The tenant row to diagnose.
+
+    Returns:
+        Mapping of check name to the check dict.
+    """
+    return {check["name"]: check for check in service.diagnose(client)}
+
+
+def test_passkey_fields_defaults_rp_id_to_origin_host() -> None:
+    """The rp_id defaults to the origin's host and the origin is normalized."""
+    fields = service.passkey_fields(
+        origin="https://app.example.com:443/path", rp_name="Example"
+    )
+
+    assert fields == {
+        "webauthn_origin": "https://app.example.com",
+        "webauthn_rp_id": "app.example.com",
+        "webauthn_rp_name": "Example",
+    }
+
+
+def test_passkey_fields_accepts_parent_domain_rp_id() -> None:
+    """A parent domain of the origin host is a valid rp_id."""
+    fields = service.passkey_fields(
+        origin="https://app.example.com", rp_name="Example", rp_id="Example.com"
+    )
+
+    assert fields["webauthn_rp_id"] == "example.com"
+
+
+def test_passkey_fields_allows_plain_http_on_localhost() -> None:
+    """Localhost is a secure context even over http."""
+    fields = service.passkey_fields(origin="http://localhost:3000", rp_name="Dev")
+
+    assert fields["webauthn_rp_id"] == "localhost"
+
+
+@pytest.mark.parametrize(
+    ("origin", "rp_id", "fragment"),
+    [
+        ("http://app.example.com", None, "https"),
+        ("https://app.example.com", "other.com", "parent domain"),
+        ("not-an-origin", None, "origin"),
+    ],
+)
+def test_passkey_fields_rejects_bad_input(
+    origin: str, rp_id: str | None, fragment: str
+) -> None:
+    """Insecure origins, unrelated rp_ids and garbage are rejected."""
+    with pytest.raises(ValidationError) as excinfo:
+        service.passkey_fields(origin=origin, rp_name="X", rp_id=rp_id)
+
+    assert fragment in excinfo.value.message
+
+
+def test_diagnose_unconfigured_tenant_with_fallback_on(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Empty groups warn that they inherit the operator env vars."""
+    monkeypatch.setenv("KNUCKLES_ALLOW_ENV_TENANT_FALLBACK", "true")
+    checks = _checks_by_name(_register(db_session))
+
+    assert checks["acme-prod: origins"]["status"] == "ok"
+    for group in ("email", "google", "apple", "passkey"):
+        check = checks[f"acme-prod: {group}"]
+        assert check["status"] == "warn"
+        assert "operator env vars" in check["detail"]
+
+
+def test_diagnose_unconfigured_tenant_with_fallback_off(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the fallback retired an empty group means the method is off."""
+    monkeypatch.setenv("KNUCKLES_ALLOW_ENV_TENANT_FALLBACK", "false")
+    checks = _checks_by_name(_register(db_session))
+
+    assert checks["acme-prod: google"]["status"] == "warn"
+    assert "off" in checks["acme-prod: google"]["detail"]
+
+
+def test_diagnose_flags_partial_atomic_group(db_session: Session) -> None:
+    """A half-configured atomic group fails with the runtime error code."""
+    client = _register(db_session)
+    service.update_config(
+        db_session,
+        client_id=client.client_id,
+        updates={"google_oauth_client_id": "abc.apps.googleusercontent.com"},
+    )
+
+    check = _checks_by_name(client)["acme-prod: google"]
+
+    assert check["status"] == "fail"
+    assert "google_oauth_client_secret" in check["detail"]
+    assert "TENANT_CONFIG_INCOMPLETE" in check["detail"]
+
+
+def test_diagnose_partial_email_depends_on_fallback(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Email may mix tenant and env values only while the fallback is on."""
+    client = _register(db_session)
+    service.update_config(
+        db_session,
+        client_id=client.client_id,
+        updates={"resend_from_email": "Acme <signin@acme.test>"},
+    )
+
+    monkeypatch.setenv("KNUCKLES_ALLOW_ENV_TENANT_FALLBACK", "true")
+    assert _checks_by_name(client)["acme-prod: email"]["status"] == "warn"
+    monkeypatch.setenv("KNUCKLES_ALLOW_ENV_TENANT_FALLBACK", "false")
+    assert _checks_by_name(client)["acme-prod: email"]["status"] == "fail"
+
+
+def test_diagnose_passkey_fit(db_session: Session) -> None:
+    """A complete passkey group is ok only when its origin is allowed."""
+    client = _register(db_session)
+    service.update_config(
+        db_session,
+        client_id=client.client_id,
+        updates=service.passkey_fields(origin="http://localhost:3000", rp_name="A"),
+    )
+    assert _checks_by_name(client)["acme-prod: passkey"]["status"] == "ok"
+
+    service.set_origins(
+        db_session, client_id=client.client_id, allowed_origins=["https://a.test"]
+    )
+    check = _checks_by_name(client)["acme-prod: passkey"]
+    assert check["status"] == "warn"
+    assert "not one of the allowed origins" in check["detail"]
+
+
+def test_diagnose_reports_broken_passkey_config(db_session: Session) -> None:
+    """An rp_id that does not cover the origin fails the passkey check."""
+    client = _register(db_session)
+    service.update_config(
+        db_session,
+        client_id=client.client_id,
+        updates={
+            "webauthn_origin": "http://localhost:3000",
+            "webauthn_rp_id": "example.com",
+            "webauthn_rp_name": "A",
+        },
+    )
+
+    assert _checks_by_name(client)["acme-prod: passkey"]["status"] == "fail"
+
+
+def test_diagnose_fails_without_origins(db_session: Session) -> None:
+    """A tenant with no allowed origins cannot redirect anywhere."""
+    client = _register(db_session)
+    service.set_origins(db_session, client_id=client.client_id, allowed_origins=[])
+
+    assert _checks_by_name(client)["acme-prod: origins"]["status"] == "fail"
+
+
+def test_provider_groups_cover_every_config_column() -> None:
+    """Every tenant-config column belongs to exactly one provider group."""
+    grouped = [c for g in service.PROVIDER_GROUPS.values() for c in g.columns]
+
+    assert sorted(grouped) == sorted(
+        service._NON_SECRET_CONFIG_COLUMNS + service._SECRET_CONFIG_COLUMNS
+    )

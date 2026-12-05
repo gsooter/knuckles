@@ -53,6 +53,38 @@ paths**:
 The step-by-step walkthroughs for each provider are in the
 [setup guide](ONBOARDING).
 
+## Or connect by URL (hosted)
+
+Your Knuckles server also serves MCP itself at `/v1/mcp`, so an agent
+can connect with nothing installed. Put the server in your project's
+`.mcp.json` and keep the admin token in your shell environment (never
+commit it):
+
+```json
+{
+  "mcpServers": {
+    "knuckles": {
+      "type": "http",
+      "url": "https://auth.example.com/v1/mcp",
+      "headers": { "X-Admin-Token": "${KNUCKLES_ADMIN_TOKEN}" }
+    }
+  }
+}
+```
+
+The hosted endpoint never handles a secret, so it can do less than the
+local server:
+
+| | Local (`knuckles-mcp`) | Hosted (`/v1/mcp`) |
+|---|---|---|
+| List, show and check tenants | Yes | Yes |
+| Create a tenant | Yes, secret written to `.env` | Yes, but no secret; mint it locally with `knuckles apps rotate-secret <id> --env-file .env` |
+| Origins, passkeys, clear a method | Yes | Yes |
+| Rotate secret, email, Google, Apple | Yes, from files | No; run the `knuckles providers ...` command locally |
+
+Like the rest of the admin API, `/v1/mcp` 404s unless
+`KNUCKLES_ADMIN_TOKEN` is set on the server. See Decision #028.
+
 ## Using another MCP client
 
 Point it at the `knuckles-mcp` command over stdio. To skip

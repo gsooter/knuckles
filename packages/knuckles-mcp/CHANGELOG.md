@@ -7,6 +7,15 @@ the project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.1]
+
+### Changed
+
+- The `knuckles-setup` skill now also works against the hosted
+  `/v1/mcp` endpoint (Decision #028): it uses `knuckles_check_app`
+  there and runs secret-bearing steps with the local CLI.
+- Install instructions use `uvx`.
+
 ## [0.1.0]
 
 ### Added

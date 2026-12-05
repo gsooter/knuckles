@@ -1356,3 +1356,85 @@ error) and avoids a subprocess per call.
   signatures are now an API the MCP package pins against
   (`knuckles-cli>=0.2,<0.3`).
 - CI gains an `mcp` job (black, ruff, mypy strict, pytest).
+
+---
+
+### 028 — A Hosted MCP Endpoint (`POST /v1/mcp`) For Tenant Setup
+
+**Date:** 2026-12-05
+**Status:** Decided. Refines the "remote MCP endpoint" alternative
+rejected in #027; does not supersede #027 (the local server stays the
+full-power path).
+
+**Decision:** Knuckles serves an MCP endpoint at `POST /v1/mcp` using
+the Streamable HTTP transport, so an agent can connect by URL with
+nothing installed (`claude mcp add --transport http ...`). It is part
+of the admin surface (Decision #021): it 404s unless
+`KNUCKLES_ADMIN_TOKEN` is set and requires the same `X-Admin-Token`
+header.
+
+Tools, named exactly like the local server's so the `knuckles-setup`
+skill works against either:
+
+| Tool | Notes |
+|---|---|
+| `knuckles_list_apps`, `knuckles_show_app` | Read-only, redacted rows. |
+| `knuckles_check_app` | Read-only config checks run by the server itself (origins, each provider group, passkey fit). |
+| `knuckles_create_app` | Creates the tenant but **does not return its secret** (see below). |
+| `knuckles_set_origins` | |
+| `knuckles_configure_passkey` | No secret involved. |
+| `knuckles_clear_provider` | Destructive; same rp_id guardrail as the admin API. |
+
+**Secrets still never enter the model's context.** A hosted server
+cannot write the caller's `.env` or read its key files, so:
+- `knuckles_create_app` discards the generated client secret and
+  returns the local command that mints one straight into `.env`
+  (`knuckles apps rotate-secret <id> --env-file .env`).
+- There is no hosted `rotate_secret`, `configure_email`,
+  `configure_google`, or `configure_apple`. Their tool results and the
+  server instructions point at the matching local CLI command (or the
+  local `knuckles-mcp` server), which reads the secret from a file.
+
+**Protocol scope:** stateless, JSON responses only (no SSE stream, no
+`Mcp-Session-Id`). Implements the handshake-era methods
+(`initialize`, `notifications/*`, `ping`, `tools/list`, `tools/call`)
+for protocol versions 2025-03-26, 2025-06-18 and 2025-11-25; current
+clients fall back to `initialize` when `server/discover` (2026-07-28)
+returns method-not-found. JSON-RPC batches are rejected (removed in
+2025-06-18). Requests carrying a browser `Origin` other than
+`KNUCKLES_BASE_URL` are refused (the transport spec's DNS-rebinding
+guard). Hand-written in Flask rather than mounting the `mcp` SDK's
+ASGI app, which would need an ASGI bridge inside gunicorn for six
+small tools.
+
+**Rationale:** Connecting by URL removes the last install step for
+clients that already hold an admin token, and gives non-local agents
+a way to inspect and adjust tenants. Keeping it to the admin token and
+to secret-free tools ships it now without the OAuth authorization
+server that Phase 4 adds.
+
+**Alternatives considered:**
+- **Return the client secret from hosted `create_app`** — rejected;
+  it would land in the transcript, the exact leak #027 designed out.
+- **One-time reveal links for secrets** — rejected; needs a new table
+  (CLAUDE.md allows none) and the link is itself a bearer secret in
+  the transcript.
+- **Mount the `mcp` SDK (ASGI) via a WSGI bridge** — rejected for now;
+  revisit if the endpoint needs server-initiated messages or the
+  2026-07-28 stateless protocol.
+- **OAuth (MCP authorization spec)** — deferred to Phase 4, when
+  Knuckles becomes an MCP authorization server; then the endpoint can
+  accept OAuth access tokens instead of the shared admin token.
+
+**Consequences:**
+- One new route, `POST /v1/mcp` (`GET`/`DELETE` answer 405). No new
+  tables or env vars. Its bodies are JSON-RPC 2.0 messages, not the
+  `{data, meta}` envelope, because the MCP transport requires it; auth
+  and transport errors (401, 403, 404, 405) still use the standard
+  error envelope.
+- `services/mcp.py` owns protocol dispatch and the tool table;
+  `services/app_clients.py` gains `diagnose()` (the server-side twin of
+  the CLI's tenant checks) and `passkey_fields()`.
+- A new admin capability now lands in the service, then
+  `knuckles_cli.ops`, then the CLI, the local MCP tool, and (if it
+  involves no secret) the hosted tool.

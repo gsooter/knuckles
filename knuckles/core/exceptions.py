@@ -94,6 +94,7 @@ class ValidationError(AppError):
 
 # Error code constants — the full public vocabulary of Knuckles errors.
 INVALID_TOKEN = "INVALID_TOKEN"
+METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED"
 TOKEN_EXPIRED = "TOKEN_EXPIRED"
 INVALID_CLIENT = "INVALID_CLIENT"
 INVALID_SCOPE = "INVALID_SCOPE"

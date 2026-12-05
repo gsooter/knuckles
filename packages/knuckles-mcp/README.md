@@ -23,6 +23,10 @@ No uv? `pip install knuckles-mcp` gives you both commands; drop the
 
 Your Knuckles server needs `KNUCKLES_ADMIN_TOKEN` set (Decision #021).
 
+Prefer nothing installed? Your Knuckles server also serves a smaller,
+secret-free MCP endpoint at `/v1/mcp`; see the
+[MCP guide](https://gsooter.github.io/knuckles/mcp#or-connect-by-url-hosted).
+
 ## How it finds your server
 
 The same way the `knuckles` CLI does (it's installed alongside):
