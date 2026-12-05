@@ -155,8 +155,8 @@ Express, Hono, and Next.js.
 ## Install
 
 ```bash
-pip install knuckles-mcp
-claude mcp add knuckles -- knuckles-mcp
-knuckles login --url https://auth.example.com   # once; prompts for the admin token
-knuckles-mcp install-skill                      # copies this skill to ~/.claude/skills
+uvx --from knuckles-cli knuckles login --url https://auth.example.com   # once; prompts for the admin token
+claude mcp add knuckles -- uvx knuckles-mcp
+uvx knuckles-mcp install-skill                  # copies this skill to ~/.claude/skills
+# or: pip install knuckles-mcp, then the same commands without `uvx`
 ```

@@ -10,14 +10,16 @@ It ships with a Claude Code skill, `knuckles-setup`, that walks the
 agent through the whole job, including wiring the SDK into the app.
 
 ```bash
-pip install knuckles-mcp
-knuckles login --url https://auth.example.com   # once; prompts for the admin token
-claude mcp add knuckles -- knuckles-mcp
-knuckles-mcp install-skill                      # optional: the setup skill
+uvx --from knuckles-cli knuckles login --url https://auth.example.com   # once; prompts for the admin token
+claude mcp add knuckles -- uvx knuckles-mcp
+uvx knuckles-mcp install-skill                  # optional: the setup skill
 ```
 
 Then ask your agent: *"Add Knuckles sign-in with Google and passkeys to
 this app."*
+
+No uv? `pip install knuckles-mcp` gives you both commands; drop the
+`uvx` prefixes.
 
 Your Knuckles server needs `KNUCKLES_ADMIN_TOKEN` set (Decision #021).
 
@@ -26,7 +28,7 @@ Your Knuckles server needs `KNUCKLES_ADMIN_TOKEN` set (Decision #021).
 The same way the `knuckles` CLI does (it's installed alongside):
 
 1. `KNUCKLES_URL` and `KNUCKLES_ADMIN_TOKEN` in the server's
-   environment, e.g. `claude mcp add knuckles -e KNUCKLES_URL=... -- knuckles-mcp`.
+   environment, e.g. `claude mcp add knuckles -e KNUCKLES_URL=... -- uvx knuckles-mcp`.
 2. Otherwise the profile saved by `knuckles login`
    (`KNUCKLES_PROFILE` picks one; default `default`).
 
@@ -73,7 +75,7 @@ JSON config:
 ```json
 {
   "mcpServers": {
-    "knuckles": { "command": "knuckles-mcp" }
+    "knuckles": { "command": "uvx", "args": ["knuckles-mcp"] }
   }
 }
 ```
