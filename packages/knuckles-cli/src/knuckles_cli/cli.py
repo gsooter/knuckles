@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from knuckles_cli import __version__
+from knuckles_cli import __version__, ops
 from knuckles_cli.api import KnucklesAPI
 from knuckles_cli.config import (
     Profile,
@@ -30,25 +30,8 @@ from knuckles_cli.config import (
     resolve_profile,
     save_profile,
 )
-from knuckles_cli.doctor import Check, check_app, check_server
-from knuckles_cli.envfile import check_env, write_env
-from knuckles_cli.errors import (
-    EMAIL_DOMAIN_UNVERIFIED,
-    INVALID_INPUT,
-    CliError,
-)
-from knuckles_cli.providers import (
-    CONFIG_GROUPS,
-    apple_key_id_from_filename,
-    check_resend_domain,
-    email_address_of,
-    origin_of,
-    parse_google_client_secret,
-    passkey_config,
-    validate_apple_identifier,
-    validate_apple_private_key,
-    validate_services_id,
-)
+from knuckles_cli.errors import INVALID_INPUT, CliError
+from knuckles_cli.providers import CONFIG_GROUPS, parse_google_client_secret
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -154,29 +137,6 @@ def _row_lines(row: Mapping[str, Any]) -> list[str]:
     return lines
 
 
-def _credentials_to_env(
-    path: Path, *, url: str, client_id: str, secret: str, force: bool
-) -> None:
-    """Write the three consuming-app variables into a ``.env`` file.
-
-    Args:
-        path: The ``.env`` file.
-        url: Knuckles base URL.
-        client_id: Tenant ``client_id``.
-        secret: Plaintext client secret.
-        force: Overwrite differing values.
-    """
-    write_env(
-        path,
-        {
-            "KNUCKLES_URL": url,
-            "KNUCKLES_CLIENT_ID": client_id,
-            "KNUCKLES_CLIENT_SECRET": secret,
-        },
-        force=force,
-    )
-
-
 # ---------------------------------------------------------------- login
 
 
@@ -223,11 +183,8 @@ def cmd_logout(args: argparse.Namespace, ctx: Context) -> Result:
 # ----------------------------------------------------------------- apps
 
 
-def _create(args: argparse.Namespace, ctx: Context) -> tuple[dict[str, Any], str]:
-    """Create a tenant, optionally writing its credentials to ``.env``.
-
-    The ``.env`` file is checked for conflicts before the tenant is
-    created, so a refusal leaves the server untouched.
+def _create(args: argparse.Namespace, ctx: Context) -> dict[str, Any]:
+    """Create a tenant from parsed arguments.
 
     Args:
         args: Parsed arguments (``client_id``, ``name``, ``origin``,
@@ -235,35 +192,16 @@ def _create(args: argparse.Namespace, ctx: Context) -> tuple[dict[str, Any], str
         ctx: Invocation context.
 
     Returns:
-        Tuple of the output payload and the server URL.
+        The created row (see :func:`knuckles_cli.ops.create_app`).
     """
-    api = ctx.api()
-    env_file = Path(args.env_file) if args.env_file else None
-    origins = [origin_of(o) for o in args.origin]
-    if env_file:
-        check_env(
-            env_file,
-            {
-                "KNUCKLES_URL": api.base_url,
-                "KNUCKLES_CLIENT_ID": args.client_id,
-                "KNUCKLES_CLIENT_SECRET": None,
-            },
-            force=args.force,
-        )
-    created = api.create_app(
-        client_id=args.client_id, app_name=args.name, allowed_origins=origins
+    return ops.create_app(
+        ctx.api(),
+        client_id=args.client_id,
+        name=args.name,
+        origins=args.origin,
+        env_file=Path(args.env_file) if args.env_file else None,
+        force=args.force,
     )
-    if env_file:
-        secret = str(created.pop("client_secret"))
-        _credentials_to_env(
-            env_file,
-            url=api.base_url,
-            client_id=args.client_id,
-            secret=secret,
-            force=args.force,
-        )
-        created["env_file"] = str(env_file)
-    return created, api.base_url
 
 
 def cmd_apps_create(args: argparse.Namespace, ctx: Context) -> Result:
@@ -277,7 +215,7 @@ def cmd_apps_create(args: argparse.Namespace, ctx: Context) -> Result:
         The created row (with the one-time secret unless written to a
         ``.env`` file).
     """
-    data, _ = _create(args, ctx)
+    data = _create(args, ctx)
     lines = [f"Created {data['client_id']}."]
     if "client_secret" in data:
         lines.append(f"client_secret: {data['client_secret']}")
@@ -297,18 +235,10 @@ def cmd_init(args: argparse.Namespace, ctx: Context) -> Result:
     Returns:
         The created row plus ``next_steps``.
     """
-    data, _ = _create(args, ctx)
+    data = _create(args, ctx)
     cid = data["client_id"]
-    origin = data["allowed_origins"][0] if data["allowed_origins"] else "<origin>"
-    data["next_steps"] = [
-        f"knuckles providers email {cid} --from 'Your App <signin@your-domain>'",
-        f"knuckles providers google {cid} --client-secret-json client_secret.json",
-        f"knuckles providers apple {cid} --services-id com.example.web "
-        "--team-id TEAMID --p8 AuthKey_KEYID.p8",
-        f"knuckles providers passkey {cid} --origin {origin}",
-        f"knuckles doctor {cid}",
-        "pip install knuckles-client   # or: npm install @knuckles/client",
-    ]
+    origin = data["allowed_origins"][0] if data["allowed_origins"] else None
+    data["next_steps"] = ops.next_steps(cid, origin)
     lines = [f"Created {cid}."]
     if "client_secret" in data:
         lines += [f"client_secret: {data['client_secret']}", "Store it now."]
@@ -360,19 +290,14 @@ def cmd_apps_rotate(args: argparse.Namespace, ctx: Context) -> Result:
     Returns:
         The new secret, unless written to a ``.env`` file.
     """
-    api = ctx.api()
-    env_file = Path(args.env_file) if args.env_file else None
-    if env_file:
-        check_env(env_file, {"KNUCKLES_CLIENT_SECRET": None}, force=args.force)
-    data = api.rotate_secret(args.client_id)
-    if env_file:
-        write_env(
-            env_file,
-            {"KNUCKLES_CLIENT_SECRET": str(data.pop("client_secret"))},
-            force=True,
-        )
-        data["env_file"] = str(env_file)
-        return Result(data, [f"New secret written to {env_file}."])
+    data = ops.rotate_secret(
+        ctx.api(),
+        args.client_id,
+        env_file=Path(args.env_file) if args.env_file else None,
+        force=args.force,
+    )
+    if "env_file" in data:
+        return Result(data, [f"New secret written to {data['env_file']}."])
     return Result(
         data,
         [
@@ -392,28 +317,26 @@ def cmd_apps_origins(args: argparse.Namespace, ctx: Context) -> Result:
     Returns:
         The updated row.
     """
-    origins = [origin_of(o) for o in args.origins]
-    row = ctx.api().set_origins(args.client_id, origins)
-    return Result(row, [f"Allowed origins: {', '.join(origins)}"])
+    row = ops.set_origins(ctx.api(), args.client_id, args.origins)
+    return Result(row, [f"Allowed origins: {', '.join(row['allowed_origins'])}"])
 
 
 # ------------------------------------------------------------ providers
 
 
-def _patched(row: dict[str, Any], what: str, warnings: list[str]) -> Result:
-    """Build the result for a provider update.
+def _patched(result: ops.ProviderResult, what: str) -> Result:
+    """Build the output for a provider update.
 
     Args:
-        row: Updated redacted row.
+        result: The updated row and its warnings.
         what: Name of what was configured.
-        warnings: Non-fatal problems to surface.
 
     Returns:
         A result carrying the row and warnings.
     """
-    lines = [f"{what} configured for {row.get('client_id')}."]
-    lines += [f"warning: {w}" for w in warnings]
-    return Result({"app": row, "warnings": warnings}, lines)
+    lines = [f"{what} configured for {result.row.get('client_id')}."]
+    lines += [f"warning: {w}" for w in result.warnings]
+    return Result(result.to_dict(), lines)
 
 
 def cmd_providers_google(args: argparse.Namespace, ctx: Context) -> Result:
@@ -439,19 +362,14 @@ def cmd_providers_google(args: argparse.Namespace, ctx: Context) -> Result:
             label="Google client secret",
             env=ctx.env,
         )
-    api = ctx.api()
-    allowed = {o.lower() for o in api.get_app(args.app)["allowed_origins"]}
-    warnings = [
-        f"Google redirect origin {o} is not an allowed origin of {args.app}; "
-        "add it with `knuckles apps set-origins` or sign-in starts will be rejected."
-        for o in redirect_origins
-        if o not in allowed
-    ]
-    row = api.update_app(
+    result = ops.configure_google(
+        ctx.api(),
         args.app,
-        {"google_oauth_client_id": client_id, "google_oauth_client_secret": secret},
+        client_id=client_id,
+        client_secret=secret,
+        redirect_origins=redirect_origins,
     )
-    return _patched(row, "Google sign-in", warnings)
+    return _patched(result, "Google sign-in")
 
 
 def cmd_providers_apple(args: argparse.Namespace, ctx: Context) -> Result:
@@ -463,27 +381,16 @@ def cmd_providers_apple(args: argparse.Namespace, ctx: Context) -> Result:
 
     Returns:
         The updated row.
-
-    Raises:
-        CliError: If the key id cannot be determined or any value is
-            malformed.
     """
-    pem = Path(args.p8).read_text()
-    validate_apple_private_key(pem)
-    key_id = args.key_id or apple_key_id_from_filename(args.p8)
-    if not key_id:
-        raise CliError(
-            INVALID_INPUT,
-            "Could not read the key id from the filename; pass --key-id.",
-        )
-    fields = {
-        "apple_oauth_client_id": validate_services_id(args.services_id),
-        "apple_oauth_team_id": validate_apple_identifier(args.team_id, "team id"),
-        "apple_oauth_key_id": validate_apple_identifier(key_id, "key id"),
-        "apple_oauth_private_key": pem,
-    }
-    row = ctx.api().update_app(args.app, fields)
-    return _patched(row, "Sign in with Apple", [])
+    result = ops.configure_apple(
+        ctx.api(),
+        args.app,
+        services_id=args.services_id,
+        team_id=args.team_id,
+        p8_path=Path(args.p8),
+        key_id=args.key_id,
+    )
+    return _patched(result, "Sign in with Apple")
 
 
 def cmd_providers_email(args: argparse.Namespace, ctx: Context) -> Result:
@@ -495,29 +402,21 @@ def cmd_providers_email(args: argparse.Namespace, ctx: Context) -> Result:
 
     Returns:
         The updated row and any verification warning.
-
-    Raises:
-        CliError: ``EMAIL_DOMAIN_UNVERIFIED`` when Resend reports the
-            sending domain is missing or unverified.
     """
-    domain = email_address_of(args.from_email).rsplit("@", 1)[1].lower()
     api_key = _read_secret(
         file=args.api_key_file,
         env_var="KNUCKLES_RESEND_API_KEY",
         label="Resend API key",
         env=ctx.env,
     )
-    warnings: list[str] = []
-    if not args.no_verify:
-        status, detail = check_resend_domain(api_key, domain)
-        if status == "fail":
-            raise CliError(EMAIL_DOMAIN_UNVERIFIED, detail)
-        if status == "warn":
-            warnings.append(detail)
-    row = ctx.api().update_app(
-        args.app, {"resend_api_key": api_key, "resend_from_email": args.from_email}
+    result = ops.configure_email(
+        ctx.api(),
+        args.app,
+        from_email=args.from_email,
+        api_key=api_key,
+        verify=not args.no_verify,
     )
-    return _patched(row, "Magic-link email", warnings)
+    return _patched(result, "Magic-link email")
 
 
 def cmd_providers_passkey(args: argparse.Namespace, ctx: Context) -> Result:
@@ -530,14 +429,15 @@ def cmd_providers_passkey(args: argparse.Namespace, ctx: Context) -> Result:
     Returns:
         The updated row.
     """
-    api = ctx.api()
-    rp_name = args.rp_name or str(api.get_app(args.app)["app_name"])
-    fields: dict[str, Any] = passkey_config(
-        origin=args.origin, rp_id=args.rp_id, rp_name=rp_name
+    result = ops.configure_passkey(
+        ctx.api(),
+        args.app,
+        origin=args.origin,
+        rp_id=args.rp_id,
+        rp_name=args.rp_name,
+        force_rp_id=args.force_rp_id,
     )
-    fields["force_webauthn_rp_id"] = args.force_rp_id
-    row = api.update_app(args.app, fields)
-    return _patched(row, "Passkeys", [])
+    return _patched(result, "Passkeys")
 
 
 def cmd_providers_clear(args: argparse.Namespace, ctx: Context) -> Result:
@@ -550,12 +450,10 @@ def cmd_providers_clear(args: argparse.Namespace, ctx: Context) -> Result:
     Returns:
         The updated row.
     """
-    group = CONFIG_GROUPS[args.group]
-    fields: dict[str, Any] = dict.fromkeys(group.columns)
-    if group.name == "passkey":
-        fields["force_webauthn_rp_id"] = args.force_rp_id
-    row = ctx.api().update_app(args.app, fields)
-    return Result({"app": row}, [f"Cleared {group.name} for {args.app}."])
+    row = ops.clear_provider(
+        ctx.api(), args.app, args.group, force_rp_id=args.force_rp_id
+    )
+    return Result({"app": row}, [f"Cleared {args.group} for {args.app}."])
 
 
 # --------------------------------------------------------------- doctor
@@ -573,29 +471,13 @@ def cmd_doctor(args: argparse.Namespace, ctx: Context) -> Result:
     Returns:
         Every check; exit code 1 if any failed.
     """
-    api = ctx.api()
-    checks = check_server(api)
-    if not api.has_admin_token:
-        checks.append(Check("admin", "warn", "No admin token; tenant checks skipped."))
-    else:
-        try:
-            rows = [api.get_app(args.client_id)] if args.client_id else api.list_apps()
-        except CliError as exc:
-            checks.append(Check("admin", "fail", f"{exc.code}: {exc.message}"))
-        else:
-            for row in rows:
-                checks.extend(check_app(row))
-
-    counts = {s: sum(c.status == s for c in checks) for s in _MARKS}
-    lines = [f"{_MARKS[c.status]} {c.name}: {c.detail}" for c in checks]
+    report = ops.doctor(ctx.api(), args.client_id)
+    counts = report.summary
+    lines = [f"{_MARKS[c.status]} {c.name}: {c.detail}" for c in report.checks]
     lines.append(
         f"\n{counts['ok']} ok, {counts['warn']} warnings, {counts['fail']} failed"
     )
-    return Result(
-        {"checks": [c.to_dict() for c in checks], "summary": counts},
-        lines,
-        exit_code=1 if counts["fail"] else 0,
-    )
+    return Result(report.to_dict(), lines, exit_code=1 if report.failed else 0)
 
 
 # --------------------------------------------------------------- parser

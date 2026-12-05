@@ -18,7 +18,8 @@ knuckles/                    # The Knuckles Flask service (self-hosted today)
 packages/
 ├── knuckles-client-py/      # Python SDK on PyPI as `knuckles-client`
 ├── knuckles-client-ts/      # TypeScript SDK (source; not yet on npm)
-└── knuckles-cli/            # Operator CLI: `knuckles init`, `providers`, `doctor`
+├── knuckles-cli/            # Operator CLI: `knuckles init`, `providers`, `doctor`
+└── knuckles-mcp/            # MCP server + skill: set up sign-in from your coding agent
 docs/                        # Beginner-friendly docs site (GitHub Pages)
 examples/                    # Next.js, Express, Flask middleware examples
 scripts/                     # Break-glass maintenance scripts (direct DB access)
@@ -48,6 +49,18 @@ knuckles doctor my-site
 
 See [`packages/knuckles-cli`](packages/knuckles-cli/README.md) or the
 [CLI guide](https://gsooter.github.io/knuckles/cli).
+
+Or let your coding agent do it. With the MCP server and its setup
+skill installed, ask it to *"add Knuckles sign-in to this app"*:
+
+```bash
+pip install knuckles-mcp
+claude mcp add knuckles -- knuckles-mcp
+knuckles-mcp install-skill
+```
+
+See [`packages/knuckles-mcp`](packages/knuckles-mcp/README.md) or the
+[MCP guide](https://gsooter.github.io/knuckles/mcp).
 
 ## Roadmap
 
