@@ -7,6 +7,14 @@ the project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0]
+
+### Added
+
+- `knuckles_cli.ops`: the tenant operations (create, rotate, set
+  origins, provider configuration, doctor) as plain functions, shared
+  with `knuckles-mcp` (Decision #027). CLI behavior is unchanged.
+
 ## [0.1.0]
 
 ### Added

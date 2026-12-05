@@ -154,20 +154,23 @@ knuckles/
 ```
 
 Alongside the service, `packages/` holds the client-side tools
-(Decisions #015 and #025). None of them import `knuckles/`; they reach
+(Decisions #015, #025 and #027). None of them import `knuckles/`; they reach
 it over HTTP only:
 
 ```
 packages/
 ├── knuckles-client-py/   # Python SDK (PyPI: knuckles-client)
 ├── knuckles-client-ts/   # TypeScript SDK (@knuckles/client)
-└── knuckles-cli/         # Operator CLI (PyPI: knuckles-cli, binary `knuckles`)
+├── knuckles-cli/         # Operator CLI (PyPI: knuckles-cli, binary `knuckles`)
+└── knuckles-mcp/         # MCP server + setup skill for coding agents (PyPI: knuckles-mcp)
 ```
 
 The same docstring, type-hint, and test-first rules apply in
 `packages/`. The CLI is the default way to provision tenants. It wraps
-the admin API, so a new admin capability lands in the service first
-and then gets a CLI command.
+the admin API, so a new admin capability lands in the service first,
+then as a function in `knuckles_cli.ops`, then as a CLI command and an
+MCP tool (`knuckles-mcp` calls `ops` directly). MCP tools never take
+or return a secret: secrets travel as file paths or `.env` writes.
 
 **No `services/connected_services.py`. No `api/v1/services.py`.** The
 absence of those files is load-bearing — see the Hard Rule.
@@ -226,7 +229,8 @@ header (the **admin** column):
 
 The `knuckles` CLI (`packages/knuckles-cli/`) is the recommended
 client for this surface: `login`, `init`, `apps *`, `providers *`,
-`doctor` (Decision #025).
+`doctor` (Decision #025). Coding agents use the same operations as
+`knuckles_*` tools through `knuckles-mcp` (Decision #027).
 
 (Out-of-band maintenance lives in scripts, not HTTP:
 `scripts/cleanup_magic_links.py`, `scripts/cleanup_refresh_tokens.py`

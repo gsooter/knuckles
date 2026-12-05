@@ -1296,3 +1296,63 @@ dead and replaying it triggers the full revocation.
 - **Storing the successor's plaintext to replay the same response** —
   rejected: plaintext tokens never touch the database.
 
+### 027 — An MCP Server (`knuckles-mcp`) Wraps The CLI's Operations
+
+**Date:** 2026-12-05
+**Status:** Decided (Phase 2 of the agent-first setup roadmap)
+
+**Decision:** A new package, `packages/knuckles-mcp/` (PyPI
+`knuckles-mcp`, console script `knuckles-mcp`), is a local stdio MCP
+server that gives coding agents the operator surface as tools:
+`knuckles_doctor`, `knuckles_list_apps`, `knuckles_show_app`,
+`knuckles_create_app`, `knuckles_set_origins`,
+`knuckles_rotate_secret`, `knuckles_configure_email`,
+`knuckles_configure_google`, `knuckles_configure_apple`,
+`knuckles_configure_passkey`, and `knuckles_clear_provider`. A Claude
+Code skill bundled in the same package (`knuckles-setup`, installed
+with `knuckles-mcp install-skill`) walks an agent through adding
+Knuckles sign-in to an app end to end.
+
+It depends on `knuckles-cli` and calls the same functions the CLI
+does. Those moved out of `knuckles_cli.cli` into a new
+`knuckles_cli.ops` module (plain arguments in, dicts out, no argparse,
+no stdin), so a fix to provisioning logic lands once. It resolves the
+server and admin token exactly like the CLI: `KNUCKLES_URL` /
+`KNUCKLES_ADMIN_TOKEN`, else the stored `knuckles login` profile.
+
+**Secrets never enter the model's context.** No tool takes a secret
+as an argument or returns one:
+- Tenant credentials (`create_app`, `rotate_secret`) are written
+  straight to an `.env` file the agent names; the tool refuses to run
+  without one and returns only the file path.
+- Provider secrets are read by the server from local files the agent
+  points at (Google's `client_secret_*.json`, Apple's `.p8`, a file
+  holding the Resend key) or from the server's own environment
+  (`KNUCKLES_RESEND_API_KEY`, `KNUCKLES_GOOGLE_CLIENT_SECRET`).
+- App rows come back redacted, as the admin API already returns them.
+
+**Rationale:** The CLI made setup scriptable; an MCP server makes it
+conversational without the agent shelling out, parsing `--json`, or
+handling secrets in tool arguments, where they would be logged in the
+transcript. Wrapping the CLI's operations rather than calling the
+CLI binary keeps errors typed (`CliError.code` becomes the tool
+error) and avoids a subprocess per call.
+
+**Alternatives considered:**
+- **Have the agent run the CLI through a shell tool** — still works
+  and stays documented. Rejected as the primary path: every call needs
+  a permission prompt, and the agent tends to paste secrets into
+  commands.
+- **A remote (HTTP) MCP endpoint inside the Knuckles service** —
+  rejected for now. It would need its own auth story (Phase 4 covers
+  Knuckles as an OAuth authorization server) and a new route outside
+  the CLAUDE.md surface. A local stdio server needs neither.
+- **Re-implement the logic in the MCP package** — rejected; two
+  copies of the provider validation would drift.
+
+**Consequences:**
+- No new server routes and no new tables.
+- `knuckles-cli` gains a public `knuckles_cli.ops` module; its
+  signatures are now an API the MCP package pins against
+  (`knuckles-cli>=0.2,<0.3`).
+- CI gains an `mcp` job (black, ruff, mypy strict, pytest).
