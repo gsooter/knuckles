@@ -89,3 +89,15 @@ env vars depends on server-side state
 (`KNUCKLES_ALLOW_ENV_TENANT_FALLBACK`). That's why empty groups are
 warnings, not failures. Resend domain verification is checked once,
 by `providers email`, while the key is in hand.
+
+## Releasing
+
+Bump the version in `pyproject.toml` and `__init__.py`, add a
+CHANGELOG entry, merge, then push a tag:
+
+```bash
+git tag knuckles-cli-vX.Y.Z && git push origin knuckles-cli-vX.Y.Z
+```
+
+`.github/workflows/release-cli.yml` tests, builds and publishes to PyPI
+via Trusted Publishing.
