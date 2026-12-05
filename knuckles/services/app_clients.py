@@ -24,10 +24,13 @@ import hashlib
 import logging
 import re
 import secrets
+from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from sqlalchemy.orm import Session
 
 from knuckles.core.app_client_auth import _origin_of
+from knuckles.core.config import get_settings
 from knuckles.core.exceptions import (
     APP_CLIENT_NOT_FOUND,
     NotFoundError,
@@ -61,6 +64,44 @@ _SECRET_CONFIG_COLUMNS: tuple[str, ...] = (
     "google_oauth_client_secret",
     "apple_oauth_private_key",
 )
+
+
+@dataclass(frozen=True)
+class ProviderGroup:
+    """One sign-in method's tenant-config columns.
+
+    Attributes:
+        columns: The ``app_clients`` columns that make up the group.
+        atomic: Whether the group must be all-tenant or all-env at
+            runtime (see ``services/_tenant_config.py``).
+    """
+
+    columns: tuple[str, ...]
+    atomic: bool
+
+
+# Sign-in method name -> its columns, mirroring the groups the ceremony
+# services resolve through ``resolve_tenant_fields``.
+PROVIDER_GROUPS: dict[str, ProviderGroup] = {
+    "email": ProviderGroup(("resend_api_key", "resend_from_email"), atomic=False),
+    "google": ProviderGroup(
+        ("google_oauth_client_id", "google_oauth_client_secret"), atomic=True
+    ),
+    "apple": ProviderGroup(
+        (
+            "apple_oauth_client_id",
+            "apple_oauth_team_id",
+            "apple_oauth_key_id",
+            "apple_oauth_private_key",
+        ),
+        atomic=True,
+    ),
+    "passkey": ProviderGroup(
+        ("webauthn_rp_id", "webauthn_rp_name", "webauthn_origin"), atomic=True
+    ),
+}
+
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def _hash_secret(secret: str) -> str:
@@ -368,3 +409,160 @@ def serialize(client: AppClient) -> dict[str, object]:
     for column in _SECRET_CONFIG_COLUMNS:
         data[f"{column}_configured"] = bool(getattr(client, column))
     return data
+
+
+def _is_local_host(host: str) -> bool:
+    """Return whether a host is a loopback name browsers treat as secure.
+
+    Args:
+        host: A bare hostname (no port).
+
+    Returns:
+        ``True`` for ``localhost``, loopback IPs and ``*.localhost``.
+    """
+    return host in _LOCAL_HOSTS or host.endswith(".localhost")
+
+
+def passkey_fields(
+    *, origin: str, rp_name: str, rp_id: str | None = None
+) -> dict[str, str | None]:
+    """Derive and validate a tenant's WebAuthn relying-party columns.
+
+    Args:
+        origin: The site origin passkeys are used from.
+        rp_name: Name shown in the browser's passkey prompt.
+        rp_id: Optional relying-party id; defaults to the origin host.
+
+    Returns:
+        ``webauthn_origin`` / ``webauthn_rp_id`` / ``webauthn_rp_name``,
+        ready for :func:`update_config`.
+
+    Raises:
+        ValidationError: If the origin is not an http(s) origin, is not
+            a secure context, or the rp_id is neither the origin host
+            nor a parent domain of it.
+    """
+    normalized = _origin_of(origin)
+    if normalized is None:
+        raise ValidationError(f"{origin!r} is not a valid http(s) origin.")
+    parts = urlsplit(normalized)
+    host = parts.hostname or ""
+    if parts.scheme != "https" and not _is_local_host(host):
+        raise ValidationError(
+            f"Passkeys need https (or localhost); {normalized} is not secure."
+        )
+    effective_rp_id = (rp_id or host).strip().lower()
+    if host != effective_rp_id and not host.endswith(f".{effective_rp_id}"):
+        raise ValidationError(
+            f"rp_id {effective_rp_id!r} must be {host!r} or a parent domain of it."
+        )
+    return {
+        "webauthn_origin": normalized,
+        "webauthn_rp_id": effective_rp_id,
+        "webauthn_rp_name": rp_name,
+    }
+
+
+def _check(name: str, status: str, detail: str) -> dict[str, str]:
+    """Build one diagnose check.
+
+    Args:
+        name: Check name, ``"<client_id>: <topic>"``.
+        status: ``ok``, ``warn`` or ``fail``.
+        detail: Human-readable explanation.
+
+    Returns:
+        The check as a JSON-safe dict.
+    """
+    return {"name": name, "status": status, "detail": detail}
+
+
+def _check_passkey_fit(prefix: str, client: AppClient) -> dict[str, str]:
+    """Check a fully configured passkey group for internal consistency.
+
+    Args:
+        prefix: The tenant's client id (check-name prefix).
+        client: The tenant row.
+
+    Returns:
+        The passkey check.
+    """
+    name = f"{prefix}: passkey"
+    origin = str(client.webauthn_origin)
+    try:
+        passkey_fields(
+            origin=origin,
+            rp_id=str(client.webauthn_rp_id),
+            rp_name=str(client.webauthn_rp_name),
+        )
+    except ValidationError as exc:
+        return _check(name, "fail", exc.message)
+    if _origin_of(origin) not in client.allowed_origins:
+        return _check(
+            name, "warn", f"Passkey origin {origin} is not one of the allowed origins."
+        )
+    return _check(name, "ok", f"rp_id {client.webauthn_rp_id} for {origin}.")
+
+
+def diagnose(client: AppClient) -> list[dict[str, str]]:
+    """Check one tenant's configuration the way sign-in will resolve it.
+
+    The server-side twin of the CLI's ``doctor`` tenant checks, but it
+    knows the real ``KNUCKLES_ALLOW_ENV_TENANT_FALLBACK`` value.
+
+    Args:
+        client: The tenant row.
+
+    Returns:
+        An origins check plus one check per provider group, each a dict
+        with ``name``, ``status`` (``ok``/``warn``/``fail``) and
+        ``detail``.
+    """
+    prefix = client.client_id
+    fallback = get_settings().knuckles_allow_env_tenant_fallback
+    origins = list(client.allowed_origins)
+    checks = [
+        (
+            _check(f"{prefix}: origins", "ok", ", ".join(origins))
+            if origins
+            else _check(
+                f"{prefix}: origins",
+                "fail",
+                "No allowed origins: every redirect-based sign-in is refused.",
+            )
+        )
+    ]
+    for group_name, group in PROVIDER_GROUPS.items():
+        name = f"{prefix}: {group_name}"
+        missing = [c for c in group.columns if not getattr(client, c)]
+        if len(missing) == len(group.columns):
+            detail = (
+                "Not configured; uses the operator env vars "
+                "(KNUCKLES_ALLOW_ENV_TENANT_FALLBACK is on)."
+                if fallback
+                else "Not configured, so this sign-in method is off for this tenant."
+            )
+            checks.append(_check(name, "warn", detail))
+        elif missing and (group.atomic or not fallback):
+            checks.append(
+                _check(
+                    name,
+                    "fail",
+                    f"Partially configured (missing {', '.join(missing)}): sign-in "
+                    "fails with TENANT_CONFIG_INCOMPLETE.",
+                )
+            )
+        elif missing:
+            checks.append(
+                _check(
+                    name,
+                    "warn",
+                    f"{', '.join(missing)} not set; inherited from the operator "
+                    "env vars.",
+                )
+            )
+        elif group_name == "passkey":
+            checks.append(_check_passkey_fit(prefix, client))
+        else:
+            checks.append(_check(name, "ok", "Configured."))
+    return checks

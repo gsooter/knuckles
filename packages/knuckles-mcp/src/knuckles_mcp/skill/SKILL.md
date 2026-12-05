@@ -35,6 +35,20 @@ and stop.
 
 ## Steps
 
+**Hosted server?** If the `knuckles` tools include `knuckles_check_app`
+but not `knuckles_doctor`, you are connected to the hosted endpoint
+(`/v1/mcp`), which never handles secrets. Follow the same steps with
+these swaps:
+- Use `knuckles_check_app` wherever this skill says `knuckles_doctor`.
+- `knuckles_create_app` takes no `env_file` and returns no secret. Add
+  its `env` values to the app's `.env`, then run the `rotate-secret`
+  command from its `next_steps` in the user's terminal to put the
+  client secret into `.env`.
+- Email, Google and Apple: run the `knuckles providers ...` commands
+  from the server's instructions in the user's terminal, pointing at
+  the files the user downloaded. Passkeys work through
+  `knuckles_configure_passkey` as usual.
+
 ### 1. Look at the app and the server
 
 1. Work out the app's stack (Python: Flask / FastAPI / Django;

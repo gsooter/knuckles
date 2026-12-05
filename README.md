@@ -59,6 +59,9 @@ claude mcp add knuckles -- uvx knuckles-mcp
 uvx knuckles-mcp install-skill
 ```
 
+Or skip the install: the server itself serves a secret-free MCP
+endpoint at `/v1/mcp` (Decision #028).
+
 See [`packages/knuckles-mcp`](packages/knuckles-mcp/README.md) or the
 [MCP guide](https://gsooter.github.io/knuckles/mcp).
 

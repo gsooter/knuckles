@@ -133,7 +133,8 @@ knuckles/
 │   │   ├── passkey.py
 │   │   ├── tokens.py            # Access + refresh issuance, rotation
 │   │   ├── users.py             # Profile, providers, account deletion
-│   │   ├── app_clients.py       # Tenant provisioning (admin surface)
+│   │   ├── app_clients.py       # Tenant provisioning + diagnose (admin surface)
+│   │   ├── mcp.py               # Hosted MCP: JSON-RPC dispatch + tools (#028)
 │   │   ├── email.py             # EmailSender protocol + Resend
 │   │   └── _tenant_config.py    # Shared per-tenant config resolver
 │   ├── api/v1/
@@ -144,7 +145,8 @@ knuckles/
 │   │   ├── apple_oauth.py
 │   │   ├── passkey.py
 │   │   ├── sessions.py          # /v1/sessions (list + revoke one)
-│   │   └── admin.py             # /v1/admin/* (X-Admin-Token gated)
+│   │   ├── admin.py             # /v1/admin/* (X-Admin-Token gated)
+│   │   └── mcp.py               # /v1/mcp hosted MCP endpoint (X-Admin-Token)
 │   └── migrations/              # Alembic
 └── tests/
     ├── core/
@@ -169,8 +171,9 @@ The same docstring, type-hint, and test-first rules apply in
 `packages/`. The CLI is the default way to provision tenants. It wraps
 the admin API, so a new admin capability lands in the service first,
 then as a function in `knuckles_cli.ops`, then as a CLI command and an
-MCP tool (`knuckles-mcp` calls `ops` directly). MCP tools never take
-or return a secret: secrets travel as file paths or `.env` writes.
+MCP tool (`knuckles-mcp` calls `ops` directly), and — only if it
+involves no secret — as a hosted tool in `services/mcp.py`. MCP tools
+never take or return a secret: secrets travel as file paths or `.env` writes.
 
 **No `services/connected_services.py`. No `api/v1/services.py`.** The
 absence of those files is load-bearing — see the Hard Rule.
@@ -226,11 +229,15 @@ header (the **admin** column):
 - `PATCH /v1/admin/app-clients/<client_id>` — admin (tenant config)
 - `POST /v1/admin/app-clients/<client_id>/rotate-secret` — admin
 - `PUT  /v1/admin/app-clients/<client_id>/origins` — admin
+- `POST /v1/mcp` — admin (hosted MCP endpoint, Streamable HTTP, stateless,
+  JSON-RPC bodies; `GET`/`DELETE` answer 405 — Decision #028)
 
 The `knuckles` CLI (`packages/knuckles-cli/`) is the recommended
 client for this surface: `login`, `init`, `apps *`, `providers *`,
 `doctor` (Decision #025). Coding agents use the same operations as
-`knuckles_*` tools through `knuckles-mcp` (Decision #027).
+`knuckles_*` tools through `knuckles-mcp` (Decision #027), or connect
+by URL to the hosted `/v1/mcp` endpoint, which offers only the tools
+that involve no secret (Decision #028).
 
 (Out-of-band maintenance lives in scripts, not HTTP:
 `scripts/cleanup_magic_links.py`, `scripts/cleanup_refresh_tokens.py`
