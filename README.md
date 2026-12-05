@@ -54,9 +54,9 @@ Or let your coding agent do it. With the MCP server and its setup
 skill installed, ask it to *"add Knuckles sign-in to this app"*:
 
 ```bash
-pip install knuckles-mcp
-claude mcp add knuckles -- knuckles-mcp
-knuckles-mcp install-skill
+uvx --from knuckles-cli knuckles login --url https://auth.example.com   # once; prompts for the admin token
+claude mcp add knuckles -- uvx knuckles-mcp
+uvx knuckles-mcp install-skill
 ```
 
 See [`packages/knuckles-mcp`](packages/knuckles-mcp/README.md) or the

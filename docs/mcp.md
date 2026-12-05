@@ -20,11 +20,14 @@ Your Knuckles server needs `KNUCKLES_ADMIN_TOKEN` set.
 ## Install
 
 ```bash
-pip install knuckles-mcp
-knuckles login --url https://auth.example.com   # once; prompts for the admin token
-claude mcp add knuckles -- knuckles-mcp
-knuckles-mcp install-skill
+uvx --from knuckles-cli knuckles login --url https://auth.example.com   # once; prompts for the admin token
+claude mcp add knuckles -- uvx knuckles-mcp
+uvx knuckles-mcp install-skill
 ```
+
+[`uvx`](https://docs.astral.sh/uv/) fetches and caches the packages on
+first use. Without uv, `pip install knuckles-mcp` installs both the
+`knuckles` and `knuckles-mcp` commands; drop the `uvx` prefixes.
 
 Then, in your app's repo, ask:
 
