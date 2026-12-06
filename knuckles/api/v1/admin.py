@@ -156,7 +156,11 @@ def get_app_client_route(client_id: str) -> tuple[Response, int]:
     """
     session = database.get_db()
     client = app_clients_service.get_client(session, client_id=client_id)
-    return jsonify({"data": app_clients_service.serialize(client)}), 200
+    data = app_clients_service.serialize(client)
+    # Server-side config checks (Decision #030) so the CLI's doctor
+    # reports exactly what the console and hosted MCP report.
+    data["checks"] = app_clients_service.diagnose(client)
+    return jsonify({"data": data}), 200
 
 
 @api_v1.patch("/admin/app-clients/<client_id>")

@@ -116,12 +116,19 @@ def _reset_rate_and_cors_caches() -> Iterator[None]:
         None.
     """
     from knuckles.core.cors import reset_cache as reset_cors_cache
-    from knuckles.core.rate_limit import magic_link_limiter
+    from knuckles.core.rate_limit import (
+        console_login_limiter,
+        magic_link_limiter,
+        oauth_register_limiter,
+    )
 
-    magic_link_limiter.reset()
+    limiters = (magic_link_limiter, console_login_limiter, oauth_register_limiter)
+    for limiter in limiters:
+        limiter.reset()
     reset_cors_cache()
     yield
-    magic_link_limiter.reset()
+    for limiter in limiters:
+        limiter.reset()
     reset_cors_cache()
 
 

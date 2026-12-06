@@ -6,6 +6,9 @@ build-backend = "setuptools.build_meta"
 where = ["."]
 include = ["knuckles*"]
 
+[tool.setuptools.package-data]
+knuckles = ["templates/*.html", "static/*"]
+
 [project]
 name = "knuckles"
 version = "0.1.0"
@@ -76,6 +79,7 @@ known-first-party = ["knuckles"]
 "knuckles/core/admin_auth.py" = ["TCH001", "TCH002", "TCH003", "UP047"]
 "knuckles/services/*.py" = ["TCH001", "TCH002", "TCH003"]
 "knuckles/api/v1/*.py" = ["TCH001", "TCH002", "TCH003"]
+"knuckles/api/web/*.py" = ["TCH001", "TCH002", "TCH003", "UP047"]
 
 [tool.mypy]
 python_version = "3.12"

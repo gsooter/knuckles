@@ -19,7 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+
+- **Hosted login** (server Decision #029): `client.hosted.start(redirect_uri=...)`
+  builds the Knuckles `/login` URL with fresh `state` and a PKCE S256
+  verifier (no network call); `client.hosted.complete(code=..., code_verifier=...,
+  redirect_uri=...)` exchanges the callback code at
+  `POST /v1/auth/hosted/complete`. New `HostedLoginStart` model.
+  Requires a server with Decision #029.
 
 ## [0.1.2] — 2026-06-12
 

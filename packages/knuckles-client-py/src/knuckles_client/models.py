@@ -52,6 +52,24 @@ class CeremonyStart:
 
 
 @dataclass(frozen=True)
+class HostedLoginStart:
+    """Return value of :meth:`KnucklesClient.hosted.start` (Decision #029).
+
+    Attributes:
+        url: Knuckles ``/login`` URL to redirect the browser to.
+        state: Random value to store in the user's session and compare
+            with the ``state`` Knuckles sends back.
+        code_verifier: PKCE verifier to store server-side and pass to
+            :meth:`KnucklesClient.hosted.complete`. Never send it to the
+            browser.
+    """
+
+    url: str
+    state: str
+    code_verifier: str
+
+
+@dataclass(frozen=True)
 class PasskeyChallenge:
     """Return value of passkey ``begin`` calls.
 

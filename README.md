@@ -60,7 +60,15 @@ uvx knuckles-mcp install-skill
 ```
 
 Or skip the install: the server itself serves a secret-free MCP
-endpoint at `/v1/mcp` (Decision #028).
+endpoint at `/v1/mcp`, and agents connect to it with a browser sign-in
+(`claude mcp add --transport http knuckles https://auth.example.com/v1/mcp`;
+Decisions #028 and #031).
+
+Knuckles also serves its own sign-in pages, so an app can redirect to
+Knuckles instead of building sign-in UI ([hosted login](https://gsooter.github.io/knuckles/hosted-login),
+Decision #029), and an admin console at `/admin` for managing apps in
+the browser ([console](https://gsooter.github.io/knuckles/console),
+Decision #030).
 
 See [`packages/knuckles-mcp`](packages/knuckles-mcp/README.md) or the
 [MCP guide](https://gsooter.github.io/knuckles/mcp).

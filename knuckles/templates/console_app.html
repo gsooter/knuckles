@@ -1,0 +1,110 @@
+{% extends "console_base.html" %}
+{% block title %}{{ client.app_name }} · Knuckles console{% endblock %}
+{% macro field(name, label, value='', type='text', placeholder='', hint='') -%}
+  <label for="{{ name }}">{{ label }}</label>
+  {% if type == 'textarea' %}
+  <textarea id="{{ name }}" name="{{ name }}" rows="4" placeholder="{{ placeholder }}"></textarea>
+  {% else %}
+  <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ value or '' }}" placeholder="{{ placeholder }}" autocomplete="off">
+  {% endif %}
+  {% if hint %}<p class="muted small">{{ hint }}</p>{% endif %}
+{%- endmacro %}
+{% macro secret_hint(is_configured) -%}
+  {{ 'Stored (encrypted). Leave blank to keep it.' if is_set else 'Not set.' }}
+{%- endmacro %}
+{% macro clear_form(group, label) -%}
+  <form method="post" action="{{ url_for('web.console_clear_provider', client_id=client.client_id, group=group) }}" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if group == 'passkey' %}<label class="check"><input type="checkbox" name="force_rp_id"> I understand existing passkeys stop working</label>{% endif %}
+    <button type="submit" class="button danger">Clear {{ label }}</button>
+  </form>
+{%- endmacro %}
+{% block content %}
+<p><a href="{{ url_for('web.console_home') }}">← All apps</a></p>
+<h1>{{ client.app_name }} <code class="muted">{{ client.client_id }}</code></h1>
+{% if saved %}<p class="notice">Saved: {{ saved }}.</p>{% endif %}
+{% if error %}<p class="alert">{{ error }}</p>{% endif %}
+
+<section class="panel">
+  <h2>Checks</h2>
+  <ul class="checks">
+  {% for c in checks %}
+    <li><span class="badge {{ c.status }}">{{ c.status }}</span> <strong>{{ c.name }}</strong> — {{ c.detail }}</li>
+  {% endfor %}
+  </ul>
+</section>
+
+<section class="panel">
+  <h2>Allowed origins</h2>
+  <p class="muted small">Where this app may redirect after sign-in. One per line.</p>
+  <form method="post" action="{{ url_for('web.console_set_origins', client_id=client.client_id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <textarea name="origins" rows="3">{{ client.allowed_origins | join('\n') }}</textarea>
+    <button type="submit" class="button primary">Save origins</button>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>Hosted login</h2>
+  <p class="muted small">Send users to this URL (with <code>redirect_uri</code>, <code>state</code> and a PKCE <code>code_challenge</code>) instead of building sign-in pages. Exchange the returned code at <code>POST /v1/auth/hosted/complete</code>.</p>
+  <pre>{{ base_url }}/login?client_id={{ client.client_id }}&amp;redirect_uri=…&amp;state=…&amp;code_challenge=…&amp;code_challenge_method=S256</pre>
+  <p class="muted small">For Google and Apple through hosted login, register <code>{{ base_url }}/login/google/callback</code> and <code>{{ base_url }}/login/apple/callback</code> with the provider.</p>
+</section>
+
+<section class="panel">
+  <h2>Email (magic link)</h2>
+  <form method="post" action="{{ url_for('web.console_set_provider', client_id=client.client_id, group='email') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {{ field('resend_from_email', 'From address', app.resend_from_email, placeholder='Acme <noreply@acme.com>') }}
+    {{ field('resend_api_key', 'Resend API key', type='password', hint=secret_hint(app.resend_api_key_configured)) }}
+    <button type="submit" class="button primary">Save email</button>
+  </form>
+  {{ clear_form('email', 'email') }}
+</section>
+
+<section class="panel">
+  <h2>Google</h2>
+  <form method="post" action="{{ url_for('web.console_set_provider', client_id=client.client_id, group='google') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {{ field('google_oauth_client_id', 'OAuth client id', app.google_oauth_client_id) }}
+    {{ field('google_oauth_client_secret', 'OAuth client secret', type='password', hint=secret_hint(app.google_oauth_client_secret_configured)) }}
+    <button type="submit" class="button primary">Save Google</button>
+  </form>
+  {{ clear_form('google', 'Google') }}
+</section>
+
+<section class="panel">
+  <h2>Apple</h2>
+  <form method="post" action="{{ url_for('web.console_set_provider', client_id=client.client_id, group='apple') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {{ field('apple_oauth_client_id', 'Services id', app.apple_oauth_client_id, placeholder='com.acme.web') }}
+    {{ field('apple_oauth_team_id', 'Team id', app.apple_oauth_team_id) }}
+    {{ field('apple_oauth_key_id', 'Key id', app.apple_oauth_key_id) }}
+    {{ field('apple_oauth_private_key', 'Private key (.p8 contents)', type='textarea', hint=secret_hint(app.apple_oauth_private_key_configured)) }}
+    <button type="submit" class="button primary">Save Apple</button>
+  </form>
+  {{ clear_form('apple', 'Apple') }}
+</section>
+
+<section class="panel">
+  <h2>Passkeys</h2>
+  <form method="post" action="{{ url_for('web.console_set_provider', client_id=client.client_id, group='passkey') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {{ field('webauthn_origin', 'App origin', app.webauthn_origin, placeholder='https://app.acme.com') }}
+    {{ field('webauthn_rp_name', 'Name on the passkey prompt', app.webauthn_rp_name or client.app_name) }}
+    {{ field('webauthn_rp_id', 'Relying-party id (optional)', app.webauthn_rp_id, hint='Defaults to the origin host. Changing it invalidates existing passkeys.') }}
+    <label class="check"><input type="checkbox" name="force_rp_id"> Allow changing an existing relying-party id</label>
+    <button type="submit" class="button primary">Save passkeys</button>
+  </form>
+  {{ clear_form('passkey', 'passkeys') }}
+</section>
+
+<section class="panel">
+  <h2>Client secret</h2>
+  <p class="muted small">Rotating issues a new secret and stops the old one immediately.</p>
+  <form method="post" action="{{ url_for('web.console_rotate_secret', client_id=client.client_id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="button danger">Rotate secret</button>
+  </form>
+</section>
+{% endblock %}

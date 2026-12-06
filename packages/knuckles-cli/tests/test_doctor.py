@@ -159,3 +159,9 @@ class TestAppChecks:
             webauthn_origin="https://other.example.com",
         )
         assert _by_name(check_app(row))["my-site: passkey"].status == "warn"
+
+    def test_malformed_server_checks_fall_back_to_local(self) -> None:
+        """Unexpected ``checks`` shapes are ignored in favor of local checks."""
+        for bad in ("nope", ["x"], [{"name": "a", "status": "maybe", "detail": ""}]):
+            checks = _by_name(check_app(app_row(checks=bad)))
+            assert "my-site: google" in checks

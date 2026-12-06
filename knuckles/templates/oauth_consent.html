@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Allow access · Knuckles{% endblock %}
+{% block body_class %}narrow{% endblock %}
+{% block body %}
+<main class="card">
+  <h1>Allow {{ authz.client.client_name }}?</h1>
+  <p><strong>{{ authz.client.client_name }}</strong> wants to manage this Knuckles deployment's apps as <strong>{{ operator.subject }}</strong>: list and check apps, create apps, change origins and passkey settings, and clear sign-in methods.</p>
+  {% if not authz.returns_to_this_computer %}
+  <p class="alert">Access will be sent to the website <code>{{ authz.redirect_uri }}</code>, not to an app on this computer. Only allow this if you started the connection from that site.</p>
+  {% endif %}
+  <p class="muted small">It will never see client secrets or provider keys. Access lasts until the admin token is rotated. It will return to <code>{{ authz.redirect_uri }}</code>.</p>
+  <form method="post" action="{{ url_for('web.oauth_authorize_decide') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="request" value="{{ authz.token }}">
+    <button type="submit" name="decision" value="approve" class="button primary">Allow</button>
+    <button type="submit" name="decision" value="deny" class="button">Deny</button>
+  </form>
+</main>
+{% endblock %}

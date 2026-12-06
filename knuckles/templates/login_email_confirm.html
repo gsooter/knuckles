@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Continue to {{ login.app_name }}{% endblock %}
+{% block body_class %}narrow{% endblock %}
+{% block body %}
+<main class="card">
+  <h1>Continue to {{ login.app_name }}</h1>
+  <form method="post" action="{{ url_for('web.login_email_finish') }}">
+    <input type="hidden" name="ctx" value="{{ login.context }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button type="submit" class="button primary">Continue</button>
+  </form>
+</main>
+{% endblock %}

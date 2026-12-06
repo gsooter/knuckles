@@ -85,6 +85,7 @@ class TestLookups:
         """Doctor reports server checks plus one block per tenant."""
         _mock_server(mocked)
         mocked.get(ADMIN, json={"data": [app_row()]})
+        mocked.get(f"{ADMIN}/my-site", json={"data": app_row()})
         result = call("knuckles_doctor")
         names = [c["name"] for c in result["checks"]]
         assert "health" in names

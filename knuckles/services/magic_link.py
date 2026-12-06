@@ -360,14 +360,13 @@ def _load_redeemable_row(
     return row
 
 
-def verify_magic_link(
+def authenticate_magic_link(
     session: Session,
     *,
     token: str,
     app_client_id: str,
-    scopes: list[str] | None = None,
-) -> tokens.TokenPair:
-    """Redeem a magic-link token and mint a session for its user.
+) -> User:
+    """Redeem a magic-link token and return its user, minting no session.
 
     On first verify for an unseen email the user row is created
     implicitly — magic-link *is* the signup path. Only rows minted
@@ -377,12 +376,12 @@ def verify_magic_link(
     Args:
         session: Active SQLAlchemy session.
         token: The raw token from the link the user clicked.
-        app_client_id: ``app_clients.client_id`` for whom the session
-            is being issued (becomes the JWT ``aud`` claim).
-        scopes: Optional scopes to embed in the issued access token.
+        app_client_id: ``app_clients.client_id`` the link must have
+            been issued through.
 
     Returns:
-        A matched :class:`~knuckles.services.tokens.TokenPair`.
+        The active :class:`User` the link belongs to (created on first
+        sign-in).
 
     Raises:
         AppError: With code ``MAGIC_LINK_INVALID`` (unknown token,
@@ -412,6 +411,32 @@ def verify_magic_link(
 
     repo.mark_magic_link_used(session, row, user_id=user.id)
 
+    return user
+
+
+def verify_magic_link(
+    session: Session,
+    *,
+    token: str,
+    app_client_id: str,
+    scopes: list[str] | None = None,
+) -> tokens.TokenPair:
+    """Redeem a magic-link token and mint a session for its user.
+
+    Args:
+        session: Active SQLAlchemy session.
+        token: The raw token from the link the user clicked.
+        app_client_id: ``app_clients.client_id`` for whom the session
+            is being issued (becomes the JWT ``aud`` claim).
+        scopes: Optional scopes to embed in the issued access token.
+
+    Returns:
+        A matched :class:`~knuckles.services.tokens.TokenPair`.
+
+    Raises:
+        AppError: See :func:`authenticate_magic_link`.
+    """
+    user = authenticate_magic_link(session, token=token, app_client_id=app_client_id)
     return tokens.issue_session(
         session,
         user_id=user.id,
@@ -419,6 +444,37 @@ def verify_magic_link(
         scopes=scopes,
         email=user.email,
     )
+
+
+def email_available(session: Session, app_client_id: str) -> bool:
+    """Report whether a tenant can send magic-link email.
+
+    True when the tenant's Resend group resolves (its own key or the
+    operator fallback) to a real API key, or in debug mode, where the
+    console sender prints links for local development.
+
+    Args:
+        session: Active SQLAlchemy session.
+        app_client_id: ``app_clients.client_id`` to check.
+
+    Returns:
+        Whether the hosted login page should offer email sign-in.
+    """
+    settings = get_settings()
+    client = repo.get_app_client(session, app_client_id)
+    try:
+        resolved = resolve_tenant_fields(
+            client,
+            group="resend",
+            fields={
+                "resend_api_key": settings.resend_api_key,
+                "resend_from_email": settings.resend_from_email,
+            },
+            atomic=False,
+        )
+    except AppError:
+        return False
+    return bool(resolved["resend_api_key"]) or settings.debug
 
 
 def start_email_change(

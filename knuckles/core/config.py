@@ -69,6 +69,13 @@ class Settings(BaseSettings):
         webauthn_rp_name: Display name on the native passkey prompt.
         webauthn_origin: Expected origin on WebAuthn ceremonies
             (scheme+host, no trailing slash).
+        knuckles_console_client_id: Optional ``app_clients.client_id``
+            whose hosted login (Decision #029) the admin console uses
+            for "Sign in with Knuckles" (Decision #030). Empty means the
+            console offers admin-token sign-in only.
+        knuckles_admin_emails: Comma-separated email addresses allowed
+            into the admin console through the console tenant's hosted
+            login. Ignored when ``knuckles_console_client_id`` is empty.
         debug: Enable debug mode. Defaults to False.
     """
 
@@ -104,6 +111,10 @@ class Settings(BaseSettings):
 
     # Operator provisioning API (empty disables the /v1/admin surface)
     knuckles_admin_token: str = ""
+
+    # Admin console sign-in through hosted login (Decision #030)
+    knuckles_console_client_id: str = ""
+    knuckles_admin_emails: str = ""
 
     # Per-tenant secret encryption (Decision #017)
     knuckles_secrets_key: str = ""

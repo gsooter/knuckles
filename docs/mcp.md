@@ -56,9 +56,22 @@ The step-by-step walkthroughs for each provider are in the
 ## Or connect by URL (hosted)
 
 Your Knuckles server also serves MCP itself at `/v1/mcp`, so an agent
-can connect with nothing installed. Put the server in your project's
-`.mcp.json` and keep the admin token in your shell environment (never
-commit it):
+can connect with nothing installed:
+
+```bash
+claude mcp add --transport http knuckles https://auth.example.com/v1/mcp
+```
+
+The first time the agent uses it, your browser opens the Knuckles
+console. Sign in (with the admin token, or "Sign in with Knuckles" if
+you set that up — see the [console guide](console)), click **Allow**,
+and the agent is connected. Knuckles is the OAuth authorization server
+for its own MCP endpoint (Decision #031): no token is pasted into the
+agent, and rotating `KNUCKLES_ADMIN_TOKEN` disconnects every agent at
+once.
+
+Clients that can't do OAuth can still send the admin token as a
+header. Keep it in your shell environment, never in the file:
 
 ```json
 {
@@ -80,10 +93,10 @@ local server:
 | List, show and check tenants | Yes | Yes |
 | Create a tenant | Yes, secret written to `.env` | Yes, but no secret; mint it locally with `knuckles apps rotate-secret <id> --env-file .env` |
 | Origins, passkeys, clear a method | Yes | Yes |
-| Rotate secret, email, Google, Apple | Yes, from files | No; run the `knuckles providers ...` command locally |
+| Rotate secret, email, Google, Apple | Yes, from files | No; run the `knuckles providers ...` command locally, or use the [console](console) |
 
 Like the rest of the admin API, `/v1/mcp` 404s unless
-`KNUCKLES_ADMIN_TOKEN` is set on the server. See Decision #028.
+`KNUCKLES_ADMIN_TOKEN` is set on the server. See Decisions #028 and #031.
 
 ## Using another MCP client
 

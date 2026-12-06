@@ -1,0 +1,17 @@
+{% extends "console_base.html" %}
+{% block title %}New app · Knuckles console{% endblock %}
+{% block content %}
+<h1>New app</h1>
+{% if error %}<p class="alert">{{ error }}</p>{% endif %}
+<form method="post" action="{{ url_for('web.console_create_app') }}" class="panel">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="app_name">Name</label>
+  <input id="app_name" name="app_name" required value="{{ form.get('app_name', '') }}">
+  <label for="client_id">Client id</label>
+  <input id="client_id" name="client_id" required pattern="[a-z0-9][a-z0-9-]{1,62}[a-z0-9]" placeholder="acme-prod" value="{{ form.get('client_id', '') }}">
+  <p class="muted small">Lowercase letters, digits and dashes, e.g. <code>acme-prod</code>.</p>
+  <label for="origins">Allowed origins (one per line)</label>
+  <textarea id="origins" name="origins" rows="3" placeholder="https://app.example.com">{{ form.get('origins', '') }}</textarea>
+  <button type="submit" class="button primary">Create app</button>
+</form>
+{% endblock %}

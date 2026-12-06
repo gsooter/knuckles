@@ -37,8 +37,9 @@ and stop.
 
 **Hosted server?** If the `knuckles` tools include `knuckles_check_app`
 but not `knuckles_doctor`, you are connected to the hosted endpoint
-(`/v1/mcp`), which never handles secrets. Follow the same steps with
-these swaps:
+(`/v1/mcp`), which never handles secrets. (Connect it by URL; the user
+approves it once in the browser.) Follow the same steps with these
+swaps:
 - Use `knuckles_check_app` wherever this skill says `knuckles_doctor`.
 - `knuckles_create_app` takes no `env_file` and returns no secret. Add
   its `env` values to the app's `.env`, then run the `rotate-secret`

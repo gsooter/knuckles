@@ -25,8 +25,12 @@ pass through verbatim.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import secrets
 from datetime import datetime
 from typing import Any, Final
+from urllib.parse import urlencode
 
 import requests
 
@@ -34,6 +38,7 @@ from ._http import HttpTransport
 from ._jwks import JwksVerifier
 from .models import (
     CeremonyStart,
+    HostedLoginStart,
     PasskeyChallenge,
     PasskeyDescriptor,
     TokenPair,
@@ -132,6 +137,92 @@ class _MagicLinkClient:
             "POST",
             "/v1/auth/magic-link/verify",
             json={"token": token},
+        )
+        return _parse_token_pair(body["data"])
+
+
+class _HostedClient:
+    """Hosted-login sub-client (Decision #029).
+
+    Knuckles serves the sign-in pages: redirect the browser to
+    :meth:`start`'s URL, then exchange the returned ``code`` with
+    :meth:`complete`.
+
+    Attributes:
+        _http: Shared transport.
+        _client_id: This app's ``client_id``.
+    """
+
+    def __init__(self, http: HttpTransport, client_id: str) -> None:
+        """Initialize with the shared transport.
+
+        Args:
+            http: The :class:`HttpTransport` from the parent client.
+            client_id: This app's ``client_id``.
+        """
+        self._http = http
+        self._client_id = client_id
+
+    def start(self, *, redirect_uri: str) -> HostedLoginStart:
+        """Build the hosted sign-in URL with fresh state and PKCE.
+
+        Makes no network call. Store ``state`` and ``code_verifier`` in
+        the user's server-side session before redirecting.
+
+        Args:
+            redirect_uri: Your callback URL. Its origin must be one of
+                the app-client's ``allowed_origins``.
+
+        Returns:
+            A :class:`HostedLoginStart`.
+        """
+        verifier = secrets.token_urlsafe(48)
+        digest = hashlib.sha256(verifier.encode("ascii")).digest()
+        challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+        state = secrets.token_urlsafe(16)
+        query = urlencode(
+            {
+                "client_id": self._client_id,
+                "redirect_uri": redirect_uri,
+                "response_type": "code",
+                "state": state,
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+            }
+        )
+        return HostedLoginStart(
+            url=f"{self._http.base_url}/login?{query}",
+            state=state,
+            code_verifier=verifier,
+        )
+
+    def complete(
+        self, *, code: str, code_verifier: str, redirect_uri: str
+    ) -> TokenPair:
+        """Exchange the ``code`` from the callback for a session.
+
+        Check the callback's ``state`` against the stored one first.
+
+        Args:
+            code: The ``code`` query parameter on your callback.
+            code_verifier: The verifier from :meth:`start`.
+            redirect_uri: The same ``redirect_uri`` passed to :meth:`start`.
+
+        Returns:
+            The minted :class:`TokenPair`.
+
+        Raises:
+            KnucklesAPIError: ``AUTHORIZATION_CODE_INVALID`` for a bad,
+                expired, mismatched or already-used code.
+        """
+        body = self._http.request(
+            "POST",
+            "/v1/auth/hosted/complete",
+            json={
+                "code": code,
+                "code_verifier": code_verifier,
+                "redirect_uri": redirect_uri,
+            },
         )
         return _parse_token_pair(body["data"])
 
@@ -839,6 +930,7 @@ class KnucklesClient:
             audience=client_id,
             headers=jwks_headers,
         )
+        self.hosted = _HostedClient(self._http, client_id)
         self.magic_link = _MagicLinkClient(self._http)
         self.google = _GoogleClient(self._http)
         self.apple = _AppleClient(self._http)

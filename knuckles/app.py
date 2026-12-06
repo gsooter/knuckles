@@ -7,6 +7,7 @@ from flask.wrappers import Response
 from werkzeug.exceptions import HTTPException
 
 from knuckles.api.v1 import api_v1
+from knuckles.api.web import web
 from knuckles.core import database
 from knuckles.core.config import get_settings
 from knuckles.core.database import init_db
@@ -54,6 +55,7 @@ def create_app() -> Flask:
     _register_error_handlers(app)
     app.after_request(_add_cors_headers)
     app.register_blueprint(api_v1)
+    app.register_blueprint(web)
 
     @app.route("/health")
     def health() -> tuple[dict[str, str], int]:
