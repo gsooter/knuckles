@@ -442,7 +442,9 @@ def doctor(api: KnucklesAPI, client_id: str | None = None) -> DoctorReport:
         checks.append(Check("admin", "warn", "No admin token; tenant checks skipped."))
         return DoctorReport(checks)
     try:
-        rows = [api.get_app(client_id)] if client_id else api.list_apps()
+        ids = [client_id] if client_id else [r["client_id"] for r in api.list_apps()]
+        # The single-tenant route carries the server's own checks.
+        rows = [api.get_app(i) for i in ids]
     except CliError as exc:
         checks.append(Check("admin", "fail", f"{exc.code}: {exc.message}"))
     else:

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block body %}
+<header class="topbar">
+  <a class="brand" href="{{ url_for('web.console_home') }}">Knuckles console</a>
+  <form method="post" action="{{ url_for('web.console_logout') }}" class="inline">
+    <span class="muted small">{{ operator.subject }}</span>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="link">Sign out</button>
+  </form>
+</header>
+<main class="wide">{% block content %}{% endblock %}</main>
+{% endblock %}

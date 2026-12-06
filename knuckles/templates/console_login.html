@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Knuckles console{% endblock %}
+{% block body_class %}narrow{% endblock %}
+{% block body %}
+<main class="card">
+  <h1>Knuckles console</h1>
+  {% if error %}<p class="alert">{{ error }}</p>{% endif %}
+  {% if email_login %}
+    <a class="button primary" href="{{ url_for('web.console_login_knuckles', next=next) }}">Sign in with Knuckles</a>
+    <p class="divider"><span>or</span></p>
+  {% endif %}
+  <form method="post" action="{{ url_for('web.console_login') }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <label for="token">Admin token</label>
+    <input id="token" name="token" type="password" autocomplete="current-password" required {% if not email_login %}autofocus{% endif %}>
+    <button type="submit" class="button{% if not email_login %} primary{% endif %}">Sign in with admin token</button>
+  </form>
+  <p class="muted small">The admin token is <code>KNUCKLES_ADMIN_TOKEN</code> on the server.</p>
+</main>
+{% endblock %}

@@ -118,6 +118,7 @@ knuckles/
 │   │   ├── app_client_auth.py   # require_app_client + origin checks
 │   │   ├── admin_auth.py        # require_admin (X-Admin-Token)
 │   │   ├── secrets.py           # Fernet EncryptedText (Decision #017)
+│   │   ├── pkce.py              # PKCE S256 helpers (hosted login, MCP OAuth)
 │   │   ├── rate_limit.py        # In-process sliding-window limiter
 │   │   ├── cors.py              # Strict-CORS origin cache
 │   │   └── observability.py     # Request-id correlation + log context
@@ -135,6 +136,9 @@ knuckles/
 │   │   ├── users.py             # Profile, providers, account deletion
 │   │   ├── app_clients.py       # Tenant provisioning + diagnose (admin surface)
 │   │   ├── mcp.py               # Hosted MCP: JSON-RPC dispatch + tools (#028)
+│   │   ├── hosted_login.py      # Knuckles-served sign-in pages + codes (#029)
+│   │   ├── console.py           # Admin console sessions + forms (#030)
+│   │   ├── mcp_oauth.py         # OAuth authorization server for /v1/mcp (#031)
 │   │   ├── email.py             # EmailSender protocol + Resend
 │   │   └── _tenant_config.py    # Shared per-tenant config resolver
 │   ├── api/v1/
@@ -146,7 +150,11 @@ knuckles/
 │   │   ├── passkey.py
 │   │   ├── sessions.py          # /v1/sessions (list + revoke one)
 │   │   ├── admin.py             # /v1/admin/* (X-Admin-Token gated)
-│   │   └── mcp.py               # /v1/mcp hosted MCP endpoint (X-Admin-Token)
+│   │   ├── hosted.py            # /v1/auth/hosted/complete (code exchange)
+│   │   └── mcp.py               # /v1/mcp hosted MCP endpoint (admin token or OAuth)
+│   ├── api/web/                 # Browser routes (HTML): /login, /admin, /oauth
+│   ├── templates/               # Jinja templates for api/web
+│   ├── static/                  # CSS + passkey JS for api/web (no inline scripts)
 │   └── migrations/              # Alembic
 └── tests/
     ├── core/
@@ -202,6 +210,8 @@ need `Authorization: Bearer <access_token>` (the **bearer** column).
 - `POST /v1/auth/passkey/sign-in/complete` — client
 - `GET  /v1/auth/passkey` — bearer (list current user's passkeys)
 - `DELETE /v1/auth/passkey/<credential_id>` — bearer (delete one)
+- `POST /v1/auth/hosted/complete` — client (exchange a hosted-login
+  code; Decision #029)
 - `POST /v1/token/refresh` — client
 - `POST /v1/logout` — client (revokes the presented refresh token)
 - `POST /v1/logout/all` — client + bearer (revokes the user's refresh
@@ -229,8 +239,27 @@ header (the **admin** column):
 - `PATCH /v1/admin/app-clients/<client_id>` — admin (tenant config)
 - `POST /v1/admin/app-clients/<client_id>/rotate-secret` — admin
 - `PUT  /v1/admin/app-clients/<client_id>/origins` — admin
-- `POST /v1/mcp` — admin (hosted MCP endpoint, Streamable HTTP, stateless,
-  JSON-RPC bodies; `GET`/`DELETE` answer 405 — Decision #028)
+- `POST /v1/mcp` — admin token **or** MCP OAuth bearer (hosted MCP
+  endpoint, Streamable HTTP, stateless, JSON-RPC bodies; `GET`/`DELETE`
+  answer 405; unauthenticated calls get a 401 with a
+  `WWW-Authenticate` resource-metadata challenge — Decisions #028, #031)
+
+Browser routes (server-rendered HTML, `knuckles/api/web/`):
+
+- `GET /login`, `POST /login/email`, `GET|POST /login/email/callback`,
+  `GET /login/google`, `GET /login/google/callback`, `GET /login/apple`,
+  `POST /login/apple/callback`, `POST /login/passkey/begin`,
+  `POST /login/passkey/complete` — hosted login (Decision #029)
+- `/admin/*` — admin console; 404s unless the admin surface is on
+  (Decision #030)
+- `GET /.well-known/oauth-protected-resource[/v1/mcp]`,
+  `GET /.well-known/oauth-authorization-server`, `POST /oauth/register`,
+  `GET|POST /oauth/authorize`, `POST /oauth/token` — OAuth authorization
+  server for `/v1/mcp`; 404 unless the admin surface is on (Decision #031)
+
+Browser routes follow the same layering rules as the JSON API, send a
+strict CSP (no inline scripts), and keep all state in signed
+`KNUCKLES_STATE_SECRET` tokens — never new tables.
 
 The `knuckles` CLI (`packages/knuckles-cli/`) is the recommended
 client for this surface: `login`, `init`, `apps *`, `providers *`,
@@ -343,6 +372,10 @@ Required at startup:
 Operational, optional:
 - `KNUCKLES_ADMIN_TOKEN` — enables the `/v1/admin/*` provisioning
   surface (Decision #021). Empty (default) = every admin route 404s.
+- `KNUCKLES_CONSOLE_CLIENT_ID`, `KNUCKLES_ADMIN_EMAILS` — optional
+  "Sign in with Knuckles" for the admin console: the tenant whose
+  hosted login the console uses, and the emails allowed in
+  (Decision #030). Empty = admin-token sign-in only.
 - `KNUCKLES_JWT_RETIRED_KEYS` — comma-separated `kid:base64pem`
   entries kept in the JWKS and accepted on verification during a
   signing-key rotation overlap window.

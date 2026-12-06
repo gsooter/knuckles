@@ -44,6 +44,52 @@ def _hexdigest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def admin_surface_enabled() -> bool:
+    """Report whether the admin surface exists on this deployment.
+
+    Returns:
+        True when ``KNUCKLES_ADMIN_TOKEN`` is set.
+    """
+    return bool(get_settings().knuckles_admin_token)
+
+
+def admin_token_matches(provided: str) -> bool:
+    """Compare a presented token with ``KNUCKLES_ADMIN_TOKEN`` in constant time.
+
+    Args:
+        provided: The token the caller presented.
+
+    Returns:
+        False when the admin surface is disabled or the token differs.
+    """
+    admin_token = get_settings().knuckles_admin_token
+    if not admin_token or not provided:
+        return False
+    return hmac.compare_digest(_hexdigest(admin_token), _hexdigest(provided.strip()))
+
+
+def admin_token_fingerprint() -> str:
+    """Return a stable, non-reversible fingerprint of the admin token.
+
+    Console sessions and MCP OAuth tokens (Decisions #030 and #031)
+    carry it, so rotating ``KNUCKLES_ADMIN_TOKEN`` invalidates all of
+    them at once. Keyed with ``KNUCKLES_STATE_SECRET`` so the value
+    reveals nothing about the token even to someone who sees it.
+
+    Returns:
+        A 32-character hex string, or ``""`` when the surface is off.
+    """
+    settings = get_settings()
+    if not settings.knuckles_admin_token:
+        return ""
+    mac = hmac.new(
+        settings.knuckles_state_secret.encode("utf-8"),
+        b"admin-fingerprint:" + settings.knuckles_admin_token.encode("utf-8"),
+        hashlib.sha256,
+    )
+    return mac.hexdigest()[:32]
+
+
 def require_admin(view: Callable[_P, _T]) -> Callable[_P, _T]:
     """Reject requests that do not carry the configured admin token.
 

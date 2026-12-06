@@ -1438,3 +1438,176 @@ server that Phase 4 adds.
 - A new admin capability now lands in the service, then
   `knuckles_cli.ops`, then the CLI, the local MCP tool, and (if it
   involves no secret) the hosted tool.
+
+---
+
+### 029 — Hosted Login: Knuckles Serves The Sign-In Pages (`/login`)
+
+**Date:** 2026-12-06
+**Status:** Decided. Additive; every existing `/v1/auth/*` ceremony
+keeps working unchanged.
+
+**Decision:** Knuckles serves server-rendered sign-in pages so a
+consuming app can redirect a user to Knuckles instead of building
+sign-in UI. The flow is the OAuth 2.1 authorization-code flow with
+mandatory PKCE (S256):
+
+1. The app redirects the browser to
+   `GET /login?client_id=…&redirect_uri=…&state=…&code_challenge=…&code_challenge_method=S256`.
+   `redirect_uri` must be an origin in the tenant's `allowed_origins`
+   (the same rule as every other ceremony). Invalid requests render an
+   error page; Knuckles never redirects to an unvalidated URL.
+2. The page offers only the methods the tenant has configured: email
+   magic link, Google, Apple, and passkeys (passkeys only when the
+   tenant's `webauthn_rp_id` is the Knuckles host or a parent domain
+   of it — a passkey bound to another domain cannot be used on a
+   Knuckles page).
+3. On success Knuckles redirects to `redirect_uri?code=…&state=…`.
+4. The app's backend exchanges the code at
+   `POST /v1/auth/hosted/complete` (client auth, body
+   `{code, code_verifier, redirect_uri}`) and gets the usual token
+   pair in the usual envelope.
+
+Google and Apple redirect back to Knuckles
+(`/login/google/callback`, `/login/apple/callback`), so a tenant using
+hosted login registers those URIs with its Google/Apple client. The
+magic-link email points at `/login/email/callback`, which shows a
+"Continue" button that POSTs, so mail scanners that prefetch links do
+not burn the token.
+
+**No new tables.** Ceremony context (client, redirect, state, PKCE
+challenge) travels in a signed `KNUCKLES_STATE_SECRET` JWT through the
+browser, like every other ceremony state. The authorization code is a
+60-second signed JWT bound to the user, client, redirect URI and PKCE
+challenge. Single use is enforced through the existing
+`refresh_tokens` table: the session's refresh token is derived from
+the code's `jti` with an HMAC, so a second exchange finds the row
+already present (the unique `token_hash` index is the race backstop),
+is rejected, and revokes the session the code minted.
+
+**Rationale:** "Almost no click" for app developers means not writing
+four sign-in UIs. A redirect-based flow is what every developer
+already knows from other identity providers.
+
+**Alternatives considered:**
+- **An `authorization_codes` table** — rejected; CLAUDE.md allows no
+  new tables and the derived-refresh-token trick gives true single use.
+- **A JavaScript widget embedded in the app** — rejected; it needs
+  third-party cookies or iframes and breaks passkeys across origins.
+- **Full OIDC (id_token, userinfo)** — deferred; apps already validate
+  Knuckles access tokens locally, which carry `sub` and `email`.
+
+**Consequences:** New browser routes under `/login/*` and one new API
+route, `POST /v1/auth/hosted/complete`. HTML pages send a strict CSP,
+`frame-ancestors 'none'`, `Referrer-Policy: no-referrer` and
+`Cache-Control: no-store`. `google_oauth`, `apple_oauth`,
+`magic_link` and `passkey` each gain an `authenticate_*` function that
+verifies identity and returns the user without minting a session; the
+existing `complete` functions call it and then mint the session.
+
+---
+
+### 030 — An Admin Console At `/admin`
+
+**Date:** 2026-12-06
+**Status:** Decided. Part of the admin surface (Decision #021).
+
+**Decision:** Knuckles serves a server-rendered admin console at
+`/admin` for the same operations as the admin API and CLI: list and
+check tenants, create a tenant, set origins, configure or clear each
+sign-in method, and rotate a secret. It 404s unless
+`KNUCKLES_ADMIN_TOKEN` is set. (Not `/console`: Werkzeug's debugger
+serves its interactive console there when the dev server runs in debug
+mode.)
+
+Sign-in, two ways:
+- **Admin token** — paste `KNUCKLES_ADMIN_TOKEN` into the login form.
+  Always available; rate-limited per IP.
+- **Sign in with Knuckles** — when `KNUCKLES_CONSOLE_CLIENT_ID` names a
+  tenant and `KNUCKLES_ADMIN_EMAILS` lists admin addresses, the
+  console uses that tenant's hosted login (Decision #029) and admits
+  only listed emails. The console redeems the code internally, so the
+  console tenant's client secret is never needed. The tenant's
+  `allowed_origins` must include the Knuckles origin.
+
+The session is a signed `HttpOnly` cookie (12 hours,
+`SameSite=Lax`, `Secure` when the base URL is HTTPS) carrying a
+fingerprint of the current admin token: rotating
+`KNUCKLES_ADMIN_TOKEN` signs every console session out. Email sessions
+are also re-checked against `KNUCKLES_ADMIN_EMAILS` on every request.
+Every form carries a CSRF token derived from the session.
+
+Secrets typed into the console (Resend key, Google secret, Apple
+private key) go straight to the encrypted columns. A new or rotated
+client secret is shown exactly once, on a `no-store` page — the same
+contract as the admin API. This differs from the MCP tools (#027,
+#028) on purpose: a browser page shown to a person is not a model
+transcript.
+
+**Alternatives considered:**
+- **A single-page app calling the admin API** — rejected; it needs the
+  admin token in browser storage and a JavaScript build. Server
+  rendering keeps the token server-side and adds no toolchain.
+- **An `admins` table** — rejected; CLAUDE.md allows no new tables and
+  an env-var allowlist is enough for a handful of operators.
+
+**Consequences:** New env vars `KNUCKLES_CONSOLE_CLIENT_ID` and
+`KNUCKLES_ADMIN_EMAILS` (both optional). New browser routes under
+`/admin/*`. `GET /v1/admin/app-clients/<id>` gains a `checks` field
+(the server-side `diagnose()` result) so the CLI's `doctor` reports
+the same checks as the console.
+
+---
+
+### 031 — Knuckles Is The OAuth Authorization Server For `/v1/mcp`
+
+**Date:** 2026-12-06
+**Status:** Decided. Completes the deferral in #028.
+
+**Decision:** The hosted MCP endpoint accepts OAuth access tokens, per
+the MCP authorization spec, in addition to `X-Admin-Token`. An agent
+can now connect with just the URL; the browser opens, the operator
+signs in to the console (#030) and approves the agent.
+
+- `/v1/mcp` without credentials answers 401 with
+  `WWW-Authenticate: Bearer resource_metadata="…"`.
+- `GET /.well-known/oauth-protected-resource[/v1/mcp]` (RFC 9728)
+  names Knuckles as the authorization server.
+- `GET /.well-known/oauth-authorization-server` (RFC 8414) advertises
+  the endpoints below, S256 PKCE and public clients only.
+- `POST /oauth/register` — dynamic client registration (RFC 7591).
+  Stateless: the `client_id` is a signed token carrying the
+  registered redirect URIs and name. Redirect URIs must be HTTPS or
+  HTTP loopback; loopback ports may vary (RFC 8252).
+- `GET /oauth/authorize` — requires a console session (redirects to
+  the console login otherwise) and shows a consent page.
+- `POST /oauth/token` — `authorization_code` and `refresh_token`
+  grants; RFC 6749 JSON errors.
+
+Tokens are `KNUCKLES_STATE_SECRET`-signed JWTs that never leave the
+Knuckles/agent pair: access tokens last one hour and are bound to the
+`/v1/mcp` resource; refresh tokens last 30 days and rotate. All carry
+the admin-token fingerprint, so rotating `KNUCKLES_ADMIN_TOKEN`
+revokes every agent at once; email-based grants are also re-checked
+against `KNUCKLES_ADMIN_EMAILS`. Tenant access tokens (RS256, `aud` =
+a client id) are never accepted at `/v1/mcp`.
+
+OAuth grants the same tool set as #028; secrets still never travel
+through MCP.
+
+**Alternatives considered:**
+- **Client ID Metadata Documents** — deferred; fetching arbitrary
+  client URLs from the server adds an SSRF surface, and clients fall
+  back to dynamic registration when the server does not advertise it.
+- **Tables for clients, codes and refresh tokens** — rejected; signed
+  tokens need no storage, and the admin-token fingerprint gives a
+  global kill switch.
+- **RS256 tokens via the tenant signing key** — rejected; these tokens
+  are only ever verified by Knuckles, and keeping them off the tenant
+  key means no tenant can be confused into accepting one.
+
+**Consequences:** New routes `/.well-known/oauth-protected-resource`,
+`/.well-known/oauth-authorization-server`, `/oauth/register`,
+`/oauth/authorize`, `/oauth/token`. No new tables. Individual agent
+grants cannot be revoked one by one; rotate the admin token (or remove
+the email) to revoke.

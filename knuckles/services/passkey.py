@@ -49,6 +49,7 @@ from knuckles.core.exceptions import (
     AppError,
 )
 from knuckles.core.state_jwt import issue_state, verify_state
+from knuckles.data.models import User
 from knuckles.data.repositories import auth as repo
 from knuckles.services import tokens
 from knuckles.services._tenant_config import resolve_tenant_fields
@@ -321,15 +322,18 @@ def authenticate_begin(
     )
 
 
-def authenticate_complete(
+def authenticate_user(
     session: Session,
     *,
     credential: dict[str, Any],
     state: str,
     app_client_id: str,
-    scopes: list[str] | None = None,
-) -> tokens.TokenPair:
-    """Verify an authentication assertion and mint a session.
+    expected_origin: str | None = None,
+) -> User:
+    """Verify an authentication assertion and return its user.
+
+    Mints no session; :func:`authenticate_complete` and hosted login
+    (Decision #029) build on it.
 
     Args:
         session: Active SQLAlchemy session.
@@ -338,11 +342,12 @@ def authenticate_complete(
         state: State JWT minted by :func:`authenticate_begin`.
         app_client_id: Calling ``app_clients.client_id``. Must match
             the ``app_client_id`` baked into ``state``.
-        scopes: Optional Knuckles access-token scopes to embed.
+        expected_origin: Origin the assertion must come from. Defaults
+            to the tenant's ``webauthn_origin``; hosted login passes the
+            Knuckles origin, where its page runs.
 
     Returns:
-        A :class:`~knuckles.services.tokens.TokenPair` for the user
-        who owns the asserted credential.
+        The active :class:`User` who owns the asserted credential.
 
     Raises:
         AppError: With code ``PASSKEY_AUTH_FAILED`` for any state
@@ -381,7 +386,7 @@ def authenticate_complete(
             credential=credential,
             expected_challenge=expected_challenge,
             expected_rp_id=config.rp_id,
-            expected_origin=config.origin,
+            expected_origin=expected_origin or config.origin,
             credential_public_key=base64url_to_bytes(stored.public_key),
             credential_current_sign_count=stored.sign_count,
         )
@@ -395,13 +400,62 @@ def authenticate_complete(
     repo.update_passkey_sign_count(session, stored, sign_count=verified.new_sign_count)
     repo.update_last_seen(session, stored.user)
 
+    return stored.user
+
+
+def authenticate_complete(
+    session: Session,
+    *,
+    credential: dict[str, Any],
+    state: str,
+    app_client_id: str,
+    scopes: list[str] | None = None,
+) -> tokens.TokenPair:
+    """Verify an authentication assertion and mint a session.
+
+    Args:
+        session: Active SQLAlchemy session.
+        credential: The ``PublicKeyCredential`` JSON the browser
+            produced from ``navigator.credentials.get()``.
+        state: State JWT minted by :func:`authenticate_begin`.
+        app_client_id: Calling ``app_clients.client_id``.
+        scopes: Optional Knuckles access-token scopes to embed.
+
+    Returns:
+        A :class:`~knuckles.services.tokens.TokenPair` for the user
+        who owns the asserted credential.
+
+    Raises:
+        AppError: With code ``PASSKEY_AUTH_FAILED``; see
+            :func:`authenticate_user`.
+    """
+    user = authenticate_user(
+        session, credential=credential, state=state, app_client_id=app_client_id
+    )
     return tokens.issue_session(
         session,
-        user_id=stored.user_id,
+        user_id=user.id,
         app_client_id=app_client_id,
         scopes=scopes,
-        email=stored.user.email,
+        email=user.email,
     )
+
+
+def relying_party_id(session: Session, app_client_id: str) -> str | None:
+    """Return the tenant's resolved WebAuthn relying-party id.
+
+    Args:
+        session: Active SQLAlchemy session.
+        app_client_id: ``app_clients.client_id`` to check.
+
+    Returns:
+        The rp_id, or ``None`` when the tenant's WebAuthn group cannot
+        be resolved.
+    """
+    try:
+        return _resolve_config(session, app_client_id).rp_id or None
+    except AppError:
+        return None
 
 
 def _verify_register_state(state: str, *, user_id: str) -> dict[str, Any]:

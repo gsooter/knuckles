@@ -777,3 +777,47 @@ def test_admin_set_origins_puts_full_list(
     call = mocked_responses.calls[0]
     _assert_admin_headers(call)
     assert _request_json(call) == {"allowed_origins": ["https://a"]}
+
+
+def test_hosted_start_builds_pkce_login_url(client: KnucklesClient) -> None:
+    """``hosted.start`` builds a /login URL with S256 PKCE and fresh state."""
+    import base64
+    import hashlib
+    from urllib.parse import parse_qs, urlsplit
+
+    started = client.hosted.start(redirect_uri="https://app.test/callback")
+    parts = urlsplit(started.url)
+    query = {k: v[0] for k, v in parse_qs(parts.query).items()}
+    digest = hashlib.sha256(started.code_verifier.encode()).digest()
+
+    assert started.url.startswith(f"{BASE_URL}/login?")
+    assert query["client_id"] == CLIENT_ID
+    assert query["state"] == started.state
+    assert query["code_challenge_method"] == "S256"
+    assert (
+        query["code_challenge"]
+        == base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+    )
+    assert client.hosted.start(redirect_uri="x").state != started.state
+
+
+def test_hosted_complete_exchanges_code(
+    client: KnucklesClient, mocked_responses: responses.RequestsMock
+) -> None:
+    """``hosted.complete`` posts code + verifier and returns the pair."""
+    mocked_responses.post(
+        f"{BASE_URL}/v1/auth/hosted/complete", json=_token_pair_body()
+    )
+
+    pair = client.hosted.complete(
+        code="c", code_verifier="v", redirect_uri="https://app.test/callback"
+    )
+
+    call = mocked_responses.calls[0]
+    _assert_client_headers(call)
+    assert _request_json(call) == {
+        "code": "c",
+        "code_verifier": "v",
+        "redirect_uri": "https://app.test/callback",
+    }
+    assert pair.access_token == "access-jwt"

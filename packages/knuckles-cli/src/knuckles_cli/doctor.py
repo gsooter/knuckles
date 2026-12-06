@@ -7,6 +7,7 @@ read the redacted admin row, so encrypted values are seen only as
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
@@ -20,8 +21,6 @@ from knuckles_cli.providers import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from knuckles_cli.api import KnucklesAPI
 
 Status = Literal["ok", "warn", "fail"]
@@ -201,8 +200,38 @@ def _check_passkey_fit(prefix: str, row: Mapping[str, Any]) -> Check:
     return Check(name, "ok", f"rp_id {row['webauthn_rp_id']} for {origin}.")
 
 
+def _server_checks(row: Mapping[str, Any]) -> list[Check] | None:
+    """Use the checks the server ran, when the row carries them.
+
+    Servers from Decision #030 on attach ``checks`` to
+    ``GET /v1/admin/app-clients/<id>``. They know the real
+    ``KNUCKLES_ALLOW_ENV_TENANT_FALLBACK`` value, which the CLI can't.
+
+    Args:
+        row: App-client row from the admin API.
+
+    Returns:
+        The server's checks, or ``None`` for older servers.
+    """
+    raw = row.get("checks")
+    if not isinstance(raw, list):
+        return None
+    checks: list[Check] = []
+    for item in raw:
+        if not isinstance(item, Mapping):
+            return None
+        status = item.get("status")
+        if status not in ("ok", "warn", "fail"):
+            return None
+        checks.append(Check(str(item.get("name")), status, str(item.get("detail"))))
+    return checks
+
+
 def check_app(row: Mapping[str, Any]) -> list[Check]:
     """Check one tenant's configuration.
+
+    Prefers the server's own checks; falls back to checking the row
+    locally against an older server.
 
     Args:
         row: Redacted app-client row from the admin API.
@@ -210,6 +239,9 @@ def check_app(row: Mapping[str, Any]) -> list[Check]:
     Returns:
         An origins check plus one check per config group.
     """
+    server = _server_checks(row)
+    if server is not None:
+        return server
     prefix = str(row.get("client_id"))
     checks = [_check_origins(prefix, list(row.get("allowed_origins") or []))]
     for group in CONFIG_GROUPS.values():

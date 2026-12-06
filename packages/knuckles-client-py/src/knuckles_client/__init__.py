@@ -35,6 +35,7 @@ from .exceptions import (
 )
 from .models import (
     CeremonyStart,
+    HostedLoginStart,
     PasskeyChallenge,
     PasskeyDescriptor,
     TokenPair,
@@ -45,6 +46,7 @@ __version__ = "0.1.2"
 
 __all__ = [
     "CeremonyStart",
+    "HostedLoginStart",
     "KnucklesAPIError",
     "KnucklesAuthError",
     "KnucklesClient",

@@ -117,3 +117,9 @@ class RateLimiter:
 # re-instantiating before the routes are imported (typically from
 # tests).
 magic_link_limiter = RateLimiter(max_requests=5, window_seconds=3600)
+
+# Admin-console token sign-in: 10 attempts per client IP per 15 minutes.
+console_login_limiter = RateLimiter(max_requests=10, window_seconds=900)
+
+# Unauthenticated MCP client registration: 20 per client IP per hour.
+oauth_register_limiter = RateLimiter(max_requests=20, window_seconds=3600)

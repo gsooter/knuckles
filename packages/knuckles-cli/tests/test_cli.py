@@ -483,9 +483,27 @@ class TestDoctor:
         """Unconfigured groups warn but don't fail the run."""
         self._mock_public(mocked)
         mocked.get(ADMIN, json={"data": [app_row()]})
+        mocked.get(f"{ADMIN}/my-site", json={"data": app_row()})
         code, out, _ = run("doctor")
         assert code == 0
         assert "my-site: google" in out
+
+    def test_prefers_server_checks(
+        self, run: Run, mocked: responses.RequestsMock, logged_in: Path
+    ) -> None:
+        """Checks the server attaches replace the CLI's local guesses."""
+        self._mock_public(mocked)
+        server_check = {
+            "name": "my-site: email",
+            "status": "fail",
+            "detail": "TENANT_CONFIG_INCOMPLETE: fallback is off.",
+        }
+        mocked.get(f"{ADMIN}/my-site", json={"data": app_row(checks=[server_check])})
+        code, out, _ = run("--json", "doctor", "my-site")
+        assert code == 1
+        checks = json.loads(out)["data"]["checks"]
+        assert server_check in checks
+        assert not any(c["name"] == "my-site: google" for c in checks)
 
     def test_failure_exits_one(
         self, run: Run, mocked: responses.RequestsMock, logged_in: Path

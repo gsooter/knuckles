@@ -29,6 +29,16 @@ export interface CeremonyStart {
   state: string
 }
 
+/** Return value of `client.hosted.start` (Decision #029). */
+export interface HostedLoginStart {
+  /** Knuckles `/login` URL to redirect the browser to. */
+  url: string
+  /** Store in the user's session; compare with the `state` on your callback. */
+  state: string
+  /** PKCE verifier. Store server-side and pass to `hosted.complete`. */
+  codeVerifier: string
+}
+
 export interface PasskeyChallenge {
   /**
    * WebAuthn `PublicKeyCredentialCreation/RequestOptions`. Pass to

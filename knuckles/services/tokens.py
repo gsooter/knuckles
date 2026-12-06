@@ -82,6 +82,45 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("ascii")).hexdigest()
 
 
+def refresh_token_exists(session: Session, refresh_token: str) -> bool:
+    """Report whether a refresh token has ever been issued.
+
+    Args:
+        session: Active SQLAlchemy session.
+        refresh_token: Opaque refresh-token plaintext.
+
+    Returns:
+        True when a row with this token's hash exists (used or not).
+    """
+    return (
+        repo.get_refresh_token_by_hash(session, _hash_token(refresh_token)) is not None
+    )
+
+
+def revoke_issued_token(session: Session, refresh_token: str) -> None:
+    """Revoke a refresh token and every token rotated from it.
+
+    Used when an authorization code is replayed (Decision #029): the
+    session that code minted is no longer trustworthy, so the whole
+    rotation chain is cut, not just the original row.
+
+    Args:
+        session: Active SQLAlchemy session.
+        refresh_token: Opaque refresh-token plaintext of the first
+            token in the chain.
+    """
+    row = repo.get_refresh_token_by_hash(session, _hash_token(refresh_token))
+    while row is not None:
+        repo.mark_refresh_token_used(session, row)
+        successor_id = row.replaced_by_id
+        row = (
+            repo.get_refresh_token_by_id(session, successor_id)
+            if successor_id is not None
+            else None
+        )
+    _audit.warning("authorization_code_replayed chain_revoked=true")
+
+
 def _generate_refresh_token() -> str:
     """Mint a new opaque refresh-token plaintext.
 
@@ -98,6 +137,7 @@ def issue_session(
     app_client_id: str,
     scopes: list[str] | None = None,
     email: str | None = None,
+    refresh_token_plaintext: str | None = None,
 ) -> TokenPair:
     """Mint a fresh access+refresh pair for a successful authentication.
 
@@ -107,6 +147,10 @@ def issue_session(
         app_client_id: ``app_clients.client_id`` of the consuming app.
         scopes: Optional scope list to embed in the access token.
         email: Optional email to embed in the access token.
+        refresh_token_plaintext: Optional precomputed refresh token.
+            Hosted login derives it from the authorization code so a
+            replayed code collides on the unique ``token_hash``
+            (Decision #029). Defaults to a fresh random token.
 
     Returns:
         A :class:`TokenPair` with both tokens and their expiry instants.
@@ -125,7 +169,7 @@ def issue_session(
         seconds=settings.knuckles_access_token_ttl_seconds
     )
 
-    refresh_plaintext = _generate_refresh_token()
+    refresh_plaintext = refresh_token_plaintext or _generate_refresh_token()
     refresh_expires_at = now + timedelta(
         seconds=settings.knuckles_refresh_token_ttl_seconds
     )

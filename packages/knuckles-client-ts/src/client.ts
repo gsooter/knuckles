@@ -48,6 +48,7 @@ import {
 import type {
   AccessTokenClaims,
   CeremonyStart,
+  HostedLoginStart,
   PasskeyChallenge,
   PasskeyDescriptor,
   TokenPair,
@@ -136,6 +137,8 @@ function tokenPairFromJson(data: Record<string, unknown>): TokenPair {
 }
 
 export class KnucklesClient {
+  /** Knuckles-hosted sign-in pages (redirect + code exchange). */
+  readonly hosted: HostedClient
   readonly magicLink: MagicLinkClient
   readonly google: OAuthClient
   readonly apple: OAuthClient
@@ -176,6 +179,7 @@ export class KnucklesClient {
         timeoutDuration: this.timeoutMs,
       },
     )
+    this.hosted = new HostedClient(this, this.baseUrl, this.clientId)
     this.magicLink = new MagicLinkClient(this)
     this.google = new OAuthClient(this, {
       startPath: '/v1/auth/google/start',
@@ -335,6 +339,75 @@ export class KnucklesClient {
       statusCode: response.status,
       retryAfter: parseRetryAfter(response.headers.get('Retry-After')),
     })
+  }
+}
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+function randomToken(byteLength: number): string {
+  const bytes = new Uint8Array(byteLength)
+  globalThis.crypto.getRandomValues(bytes)
+  return base64Url(bytes)
+}
+
+/**
+ * Hosted login (Decision #029): Knuckles serves the sign-in pages.
+ * Redirect the browser to `start()`'s URL, then exchange the returned
+ * `code` with `complete()`.
+ */
+export class HostedClient {
+  constructor(
+    private readonly client: KnucklesClient,
+    private readonly baseUrl: string,
+    private readonly clientId: string,
+  ) {}
+
+  /**
+   * Build the hosted sign-in URL with fresh `state` and PKCE (S256).
+   * Makes no network call. Store `state` and `codeVerifier` in the
+   * user's server-side session before redirecting.
+   */
+  async start(opts: { redirectUri: string }): Promise<HostedLoginStart> {
+    const codeVerifier = randomToken(48)
+    const digest = await globalThis.crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(codeVerifier),
+    )
+    const state = randomToken(16)
+    const query = new URLSearchParams({
+      client_id: this.clientId,
+      redirect_uri: opts.redirectUri,
+      response_type: 'code',
+      state,
+      code_challenge: base64Url(new Uint8Array(digest)),
+      code_challenge_method: 'S256',
+    })
+    return { url: `${this.baseUrl}/login?${query.toString()}`, state, codeVerifier }
+  }
+
+  /**
+   * Exchange the `code` from your callback for a session. Check the
+   * callback's `state` against the stored one first.
+   */
+  async complete(opts: {
+    code: string
+    codeVerifier: string
+    redirectUri: string
+  }): Promise<TokenPair> {
+    const body = await this.client.request({
+      method: 'POST',
+      path: '/v1/auth/hosted/complete',
+      json: {
+        code: opts.code,
+        code_verifier: opts.codeVerifier,
+        redirect_uri: opts.redirectUri,
+      },
+    })
+    return tokenPairFromJson(body['data'] as Record<string, unknown>)
   }
 }
 

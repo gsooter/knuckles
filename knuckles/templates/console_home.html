@@ -1,0 +1,29 @@
+{% extends "console_base.html" %}
+{% block title %}Apps · Knuckles console{% endblock %}
+{% block content %}
+<div class="row">
+  <h1>Apps</h1>
+  <a class="button primary" href="{{ url_for('web.console_new_app') }}">New app</a>
+</div>
+{% if not tenants %}
+  <p>No apps yet. Create one to get a client id and secret.</p>
+{% else %}
+<table>
+  <thead><tr><th>App</th><th>Client id</th><th>Origins</th><th>Checks</th></tr></thead>
+  <tbody>
+  {% for t in tenants %}
+    <tr>
+      <td><a href="{{ url_for('web.console_app', client_id=t.client.client_id) }}">{{ t.client.app_name }}</a></td>
+      <td><code>{{ t.client.client_id }}</code></td>
+      <td>{{ t.client.allowed_origins | length }}</td>
+      <td>
+        {% if t.fails %}<span class="badge fail">{{ t.fails }} failing</span>{% endif %}
+        {% if t.warns %}<span class="badge warn">{{ t.warns }} warning{{ 's' if t.warns != 1 }}</span>{% endif %}
+        {% if not t.fails and not t.warns %}<span class="badge ok">ok</span>{% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

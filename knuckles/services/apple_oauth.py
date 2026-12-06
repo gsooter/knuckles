@@ -38,7 +38,7 @@ from knuckles.core.exceptions import APPLE_AUTH_FAILED, AppError
 from knuckles.core.logging import get_logger
 from knuckles.core.observability import log_and_raise
 from knuckles.core.state_jwt import issue_state, verify_state
-from knuckles.data.models import OAuthProvider
+from knuckles.data.models import OAuthProvider, User
 from knuckles.data.repositories import auth as repo
 from knuckles.services import tokens
 from knuckles.services._oauth_upsert import upsert_oauth_user
@@ -128,11 +128,30 @@ def _resolve_config(session: Session, app_client_id: str) -> _AppleConfig:
     )
 
 
+def is_configured(session: Session, app_client_id: str) -> bool:
+    """Report whether a tenant has usable Apple sign-in credentials.
+
+    Args:
+        session: Active SQLAlchemy session.
+        app_client_id: ``app_clients.client_id`` to check.
+
+    Returns:
+        True when the tenant's Apple group resolves (its own columns
+        or the operator fallback) to a non-empty client id.
+    """
+    try:
+        config = _resolve_config(session, app_client_id)
+    except AppError:
+        return False
+    return bool(config.client_id)
+
+
 def build_authorize_url(
     session: Session,
     *,
     redirect_uri: str,
     app_client_id: str,
+    extra_state: dict[str, Any] | None = None,
 ) -> AppleAuthorizeStart:
     """Mint a state JWT and assemble the Apple consent URL.
 
@@ -145,6 +164,10 @@ def build_authorize_url(
         app_client_id: ``app_clients.client_id`` initiating the flow.
             Bound to the state JWT and re-checked on completion.
 
+    extra_state: Optional extra claims to embed in the state JWT
+            (hosted login carries its ceremony context here). Read
+            them back with :func:`peek_state`.
+
     Returns:
         An :class:`AppleAuthorizeStart` carrying the consent URL and
         the state JWT.
@@ -153,6 +176,7 @@ def build_authorize_url(
     state = issue_state(
         purpose=_STATE_PURPOSE,
         payload={
+            **(extra_state or {}),
             "redirect_uri": redirect_uri,
             "app_client_id": app_client_id,
         },
@@ -172,16 +196,18 @@ def build_authorize_url(
     )
 
 
-def complete(
+def authenticate(
     session: Session,
     *,
     code: str,
     state: str,
     app_client_id: str,
     user_data: dict[str, Any] | None = None,
-    scopes: list[str] | None = None,
-) -> tokens.TokenPair:
-    """Finish the Apple OAuth flow and mint a Knuckles session.
+) -> User:
+    """Finish the Apple OAuth flow and return the signed-in user.
+
+    Verifies identity and upserts the user without minting a session;
+    :func:`complete` (and hosted login, Decision #029) build on it.
 
     Args:
         session: Active SQLAlchemy session.
@@ -192,10 +218,9 @@ def complete(
         user_data: Optional Apple ``user`` payload (only present on
             the first sign-in for an Apple ID). Used to extract a
             display name when the id_token has none.
-        scopes: Optional Knuckles access-token scopes to embed.
 
     Returns:
-        A :class:`~knuckles.services.tokens.TokenPair` for the user.
+        The authenticated, active :class:`User`.
 
     Raises:
         AppError: With code ``APPLE_AUTH_FAILED`` for state issues,
@@ -264,6 +289,42 @@ def complete(
         fail_code=APPLE_AUTH_FAILED,
     )
 
+    return user
+
+
+def complete(
+    session: Session,
+    *,
+    code: str,
+    state: str,
+    app_client_id: str,
+    user_data: dict[str, Any] | None = None,
+    scopes: list[str] | None = None,
+) -> tokens.TokenPair:
+    """Finish the Apple OAuth flow and mint a Knuckles session.
+
+    Args:
+        session: Active SQLAlchemy session.
+        code: Authorization code Apple POSTed back.
+        state: State JWT minted by :func:`build_authorize_url`.
+        app_client_id: Calling ``app_clients.client_id``. Must match
+            the ``app_client_id`` baked into ``state``.
+        user_data: Optional Apple ``user`` payload (first sign-in only).
+        scopes: Optional Knuckles access-token scopes to embed.
+
+    Returns:
+        A :class:`~knuckles.services.tokens.TokenPair` for the user.
+
+    Raises:
+        AppError: With code ``APPLE_AUTH_FAILED``; see :func:`authenticate`.
+    """
+    user = authenticate(
+        session,
+        code=code,
+        state=state,
+        app_client_id=app_client_id,
+        user_data=user_data,
+    )
     return tokens.issue_session(
         session,
         user_id=user.id,
@@ -271,6 +332,33 @@ def complete(
         scopes=scopes,
         email=user.email,
     )
+
+
+def peek_state(state: str) -> dict[str, Any]:
+    """Verify a Apple state JWT and return its claims without a tenant check.
+
+    Hosted login (Decision #029) needs the ``app_client_id`` and its
+    ceremony context out of the state before it knows which tenant is
+    finishing; :func:`authenticate` re-verifies with the tenant bound.
+
+    Args:
+        state: State token echoed back by Apple.
+
+    Returns:
+        The decoded claims.
+
+    Raises:
+        AppError: With code ``APPLE_AUTH_FAILED`` when the state is forged, expired,
+            or for another flow.
+    """
+    try:
+        return verify_state(state, purpose=_STATE_PURPOSE)
+    except ValueError as exc:
+        raise AppError(
+            code=APPLE_AUTH_FAILED,
+            message="Apple sign-in state is invalid or expired.",
+            status_code=400,
+        ) from exc
 
 
 def _verify_state(state: str, *, app_client_id: str) -> dict[str, Any]:

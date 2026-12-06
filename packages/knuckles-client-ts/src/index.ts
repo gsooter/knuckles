@@ -8,6 +8,7 @@
 
 export {
   AdminClient,
+  HostedClient,
   KnucklesClient,
   MagicLinkClient,
   OAuthClient,
@@ -29,6 +30,7 @@ export {
 export type {
   AccessTokenClaims,
   CeremonyStart,
+  HostedLoginStart,
   PasskeyChallenge,
   PasskeyDescriptor,
   TokenPair,
